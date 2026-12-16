@@ -1,0 +1,53 @@
+package com.carlink
+
+import org.springframework.stereotype.Component
+
+data class Position(val x: Int, val y: Int)
+
+/**
+ * The city as a grid of cells. '.' is a road, '#' is a building.
+ * x is the column (left to right), y is the row (top to bottom).
+ */
+@Component
+class CityMap {
+
+    val rows: List<String> = listOf(
+        "########################",
+        "#......................#",
+        "#.#####.#####.########.#",
+        "#.#####.#####.########.#",
+        "#.#####.#####.########.#",
+        "#.#####.#####.########.#",
+        "#......................#",
+        "#.#####.##########.###.#",
+        "#.#####.##########.###.#",
+        "#.#####.##########.###.#",
+        "#......................#",
+        "#.#####.#####.####.###.#",
+        "#.#####.#####.####.###.#",
+        "#.#####.#####.####.###.#",
+        "#......................#",
+        "########################",
+    )
+
+    val width: Int = rows[0].length
+    val height: Int = rows.size
+
+    init {
+        require(rows.all { it.length == width }) { "All map rows must have the same length" }
+    }
+
+    fun isRoad(position: Position): Boolean =
+        position.x in 0 until width &&
+            position.y in 0 until height &&
+            rows[position.y][position.x] == '.'
+
+    /** Road cells directly up, down, left and right of the given cell. */
+    fun roadNeighbors(position: Position): List<Position> =
+        listOf(
+            Position(position.x, position.y - 1),
+            Position(position.x, position.y + 1),
+            Position(position.x - 1, position.y),
+            Position(position.x + 1, position.y),
+        ).filter { isRoad(it) }
+}

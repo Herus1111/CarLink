@@ -1,0 +1,16 @@
+node_modules/
+dist/
+build/
+.gradle/
+.kotlin/
+.idea/
+*.iml
+.vscode/
+backend/src/main/resources/static/
+.env
+.env.*
+.claude/
+__pycache__/
+*.pyc
+.venv/
+CARLINK.md
