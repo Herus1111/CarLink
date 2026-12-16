@@ -11,6 +11,8 @@ const COLORS = {
   accent: '#3d8bff',
   white: '#ffffff',
   ink: '#070b14',
+  emergency: '#e5484d',
+  route: '#3d8bff',
 }
 
 /** A vehicle glides from one cell to the next instead of jumping. */
@@ -31,6 +33,8 @@ interface Props {
 export default function CityCanvas({ map, state }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const motions = useRef(new Map<string, Motion>())
+  const stateRef = useRef<StateMessage | null>(null)
+  stateRef.current = state
 
   // Every new state from the server starts a new glide for vehicles that moved
   useEffect(() => {
@@ -73,11 +77,16 @@ export default function CityCanvas({ map, state }: Props) {
     let frame = 0
     const draw = () => {
       const now = performance.now()
+      const current = stateRef.current
       drawCity(ctx, map)
+      if (current?.emergency) drawRoute(ctx, current, motions.current)
       for (const [id, motion] of motions.current) {
         const p = positionAt(motion, now)
-        if (id === 'car') drawCar(ctx, p.x, p.y)
-        else drawAmbulance(ctx, p.x, p.y, id.replace('ambulance-', ''))
+        if (id === 'car') drawCar(ctx, p.x, p.y, current?.emergency != null, now)
+        else {
+          const lights = current?.ambulances.find((a) => a.id === id)?.lightsOn ?? false
+          drawAmbulance(ctx, p.x, p.y, id.replace('ambulance-', ''), lights, now)
+        }
       }
       frame = requestAnimationFrame(draw)
     }
@@ -150,28 +159,75 @@ function line(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number,
   ctx.lineTo(x2, y2)
 }
 
-function drawCar(ctx: CanvasRenderingContext2D, x: number, y: number) {
+/** The highlighted route: from the ambulance along the remaining cells to the car. */
+function drawRoute(ctx: CanvasRenderingContext2D, state: StateMessage, motions: Map<string, Motion>) {
+  const emergency = state.emergency
+  const id = emergency?.assignedAmbulanceId
+  if (!emergency || !id || emergency.route.length === 0) return
+  const motion = motions.get(id)
+  const ambulance = state.ambulances.find((a) => a.id === id)
+  if (!motion || !ambulance) return
+
+  const points = [{ x: ambulance.x, y: ambulance.y }, ...emergency.route]
+  ctx.beginPath()
+  points.forEach((p, i) => {
+    const px = p.x * CELL + CELL / 2
+    const py = p.y * CELL + CELL / 2
+    if (i === 0) ctx.moveTo(px, py)
+    else ctx.lineTo(px, py)
+  })
+  ctx.lineWidth = 5
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  ctx.strokeStyle = COLORS.route
+  ctx.globalAlpha = 0.85
+  ctx.stroke()
+  ctx.globalAlpha = 1
+}
+
+function drawCar(ctx: CanvasRenderingContext2D, x: number, y: number, inEmergency: boolean, now: number) {
   const cx = x * CELL + CELL / 2
   const cy = y * CELL + CELL / 2
+  if (inEmergency) {
+    // A thin red ring that slowly pulses
+    const pulse = (now % 1200) / 1200
+    ctx.beginPath()
+    ctx.arc(cx, cy, CELL * (0.35 + pulse * 0.3), 0, Math.PI * 2)
+    ctx.lineWidth = 1.5
+    ctx.strokeStyle = COLORS.emergency
+    ctx.globalAlpha = 1 - pulse
+    ctx.stroke()
+    ctx.globalAlpha = 1
+  }
   ctx.beginPath()
   ctx.arc(cx, cy, CELL * 0.26, 0, Math.PI * 2)
-  ctx.fillStyle = COLORS.accent
+  ctx.fillStyle = inEmergency ? COLORS.emergency : COLORS.accent
   ctx.fill()
   ctx.lineWidth = 2
   ctx.strokeStyle = COLORS.white
   ctx.stroke()
 }
 
-function drawAmbulance(ctx: CanvasRenderingContext2D, x: number, y: number, label: string) {
+function drawAmbulance(ctx: CanvasRenderingContext2D, x: number, y: number, label: string, lightsOn: boolean, now: number) {
   const size = CELL * 0.56
   const left = x * CELL + (CELL - size) / 2
   const top = y * CELL + (CELL - size) / 2
+  if (lightsOn) {
+    // Flashing blue light: on for 150 ms, off for 150 ms
+    const on = Math.floor(now / 150) % 2 === 0
+    if (on) {
+      ctx.beginPath()
+      ctx.arc(left + size / 2, top + size / 2, CELL * 0.55, 0, Math.PI * 2)
+      ctx.fillStyle = 'rgba(61, 139, 255, 0.45)'
+      ctx.fill()
+    }
+  }
   ctx.beginPath()
   ctx.roundRect(left, top, size, size, 3)
-  ctx.fillStyle = COLORS.white
+  ctx.fillStyle = lightsOn && Math.floor(now / 150) % 2 === 0 ? COLORS.accent : COLORS.white
   ctx.fill()
 
-  ctx.fillStyle = COLORS.ink
+  ctx.fillStyle = lightsOn && Math.floor(now / 150) % 2 === 0 ? COLORS.white : COLORS.ink
   ctx.font = '600 11px "Outfit Variable", sans-serif'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'

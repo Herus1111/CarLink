@@ -205,3 +205,135 @@ a {
     padding: 16px;
   }
 }
+
+/* Cockpit details */
+.cockpit {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  transition: background 0.4s;
+}
+
+.cockpit.alert {
+  background: #120a10;
+}
+
+.cockpit-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 36px;
+}
+
+.speed-value {
+  font-size: 96px;
+  font-weight: 200;
+  line-height: 1;
+}
+
+.unit {
+  font-size: 18px;
+  margin-left: 10px;
+  color: var(--muted);
+}
+
+.gauges {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  margin: 0;
+  border-top: 1px solid var(--line);
+}
+
+.gauges div {
+  padding: 16px 0 0;
+}
+
+.gauges dt {
+  margin-bottom: 6px;
+}
+
+.gauges dd {
+  margin: 0;
+  font-size: 22px;
+}
+
+.help {
+  border-top: 1px solid var(--emergency);
+  padding-top: 16px;
+}
+
+.help .label {
+  color: var(--emergency);
+}
+
+.help-text {
+  font-size: 26px;
+}
+
+.actions {
+  display: grid;
+  gap: 12px;
+  padding: 16px 20px calc(20px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+}
+
+.btn {
+  height: 56px;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.btn.danger {
+  border-color: var(--emergency);
+  background: var(--emergency);
+}
+
+.btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* Dispatch: emergency panel */
+.emergency-panel {
+  margin-bottom: 32px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.emergency-title {
+  color: var(--emergency);
+}
+
+.ecall {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px 12px;
+  margin: 0 0 28px;
+  font-size: 15px;
+}
+
+.ecall dt {
+  color: var(--muted);
+}
+
+.ecall dd {
+  margin: 0;
+  text-align: right;
+}
+
+.fleet li.chosen {
+  border-top-color: var(--accent);
+}
+
+.error-text {
+  color: var(--emergency);
+  margin-top: 12px;
+}

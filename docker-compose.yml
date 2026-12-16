@@ -4,4 +4,14 @@ services:
     ports:
       # host:container. The host side listens on all interfaces, so phones in the Wi-Fi can connect
       - "8080:8080"
+    environment:
+      # Inside the Docker network a service is reachable by its name
+      PATHFINDING_URL: http://pathfinding:8000
+    depends_on:
+      - pathfinding
+    restart: unless-stopped
+
+  pathfinding:
+    build: ./pathfinding
+    # No "ports": only the backend talks to it, through the internal Docker network
     restart: unless-stopped

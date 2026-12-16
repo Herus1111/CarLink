@@ -37,6 +37,7 @@ class CityMap {
         require(rows.all { it.length == width }) { "All map rows must have the same length" }
     }
 
+    // Hier wird überprüft, ob es sich bei dem Feld um eine Straße handelt:
     fun isRoad(position: Position): Boolean =
         position.x in 0 until width &&
             position.y in 0 until height &&

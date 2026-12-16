@@ -1,3 +1,5 @@
+// WebSocket ermöglicht eine permanente bidirektionale Verbindung zwischen dem Browser und dem Server.
+
 package com.carlink
 
 import org.springframework.context.annotation.Configuration
@@ -17,13 +19,13 @@ class WebSocketConfig(private val handler: LiveUpdatesHandler) : WebSocketConfig
     }
 }
 
-/** Drives the simulation: one tick every 400 ms, then sends the new state to all browsers. */
+/** Drives the simulation: one tick every 200 ms, then sends the new state to all browsers. */
 @Component
 class SimulationLoop(
     private val simulation: Simulation,
     private val handler: LiveUpdatesHandler,
 ) {
-    @Scheduled(fixedRate = 400)
+    @Scheduled(fixedRate = 200)
     fun tick() {
         simulation.step()
         handler.broadcast(simulation.snapshot())

@@ -9,5 +9,5 @@ import org.springframework.scheduling.annotation.EnableScheduling
 class CarLinkApplication
 
 fun main(args: Array<String>) {
-    runApplication<CarLinkApplication>(*args)
+    runApplication<CarLinkApplication>(*args) // "*" entpackt ein Array in einzelne Argumente
 }
