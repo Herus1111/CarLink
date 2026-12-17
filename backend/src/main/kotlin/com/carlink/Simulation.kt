@@ -51,6 +51,7 @@ class Simulation(private val map: CityMap) {
         const val RELOCATE_AFTER = 12.0
 
         const val DEFAULT_TRAFFIC = 15
+        const val MAX_TRAFFIC = 50
 
         /** How many cells ahead a randomly driving vehicle has decided on. */
         const val PLAN_AHEAD = 8
@@ -113,7 +114,7 @@ class Simulation(private val map: CityMap) {
     /** Takes effect at once: the newest cars disappear, new ones appear on free roads. */
     @Synchronized
     fun setTrafficCount(count: Int) {
-        trafficCount = count
+        trafficCount = count.coerceIn(0, MAX_TRAFFIC) // never trust a number from outside
         while (traffic.size > trafficCount) road.releaseAll(traffic.removeLast())
         fillTraffic()
     }

@@ -366,3 +366,23 @@ a {
 .algorithm select:disabled {
   opacity: 0.5;
 }
+
+/* Dispatch: traffic slider */
+.traffic {
+  display: block;
+  margin-bottom: 32px;
+}
+
+.traffic .section-title {
+  display: flex;
+  justify-content: space-between;
+}
+
+.traffic-count {
+  color: var(--text);
+}
+
+.traffic input {
+  width: 100%;
+  accent-color: var(--accent);
+}

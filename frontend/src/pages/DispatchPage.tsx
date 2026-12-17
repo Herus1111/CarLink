@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import CityCanvas from '../components/CityCanvas'
 import { useLiveState } from '../useLiveState'
 import type { Algorithm, Ambulance, Emergency, StateMessage, Vehicle } from '../types'
@@ -19,6 +20,7 @@ export default function DispatchPage() {
 
         <aside className="side-panel">
           {state && <AlgorithmSelect state={state} />}
+          {state && <TrafficSlider count={state.trafficCount} />}
           {state?.emergency && <EmergencyPanel emergency={state.emergency} />}
           <h2 className="section-title">Fleet</h2>
           <ul className="fleet">
@@ -62,6 +64,32 @@ function AlgorithmSelect({ state }: { state: StateMessage }) {
           </option>
         ))}
       </select>
+    </label>
+  )
+}
+
+const MAX_TRAFFIC = 50 // same as in Simulation.kt
+
+/** The number of other cars. While dragging, the slider shows its own value, not the older one from the server. */
+function TrafficSlider({ count }: { count: number }) {
+  const [dragged, setDragged] = useState<number | null>(null)
+  const shown = dragged ?? count
+
+  useEffect(() => {
+    if (dragged === count) setDragged(null) // the server has caught up
+  }, [dragged, count])
+
+  function change(value: number) {
+    setDragged(value)
+    fetch(`/api/traffic?count=${value}`, { method: 'POST' })
+  }
+
+  return (
+    <label className="traffic">
+      <span className="section-title">
+        Traffic <span className="traffic-count mono">{shown}</span>
+      </span>
+      <input type="range" min={0} max={MAX_TRAFFIC} value={shown} onChange={(e) => change(Number(e.target.value))} />
     </label>
   )
 }

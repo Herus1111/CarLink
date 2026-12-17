@@ -6,7 +6,7 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 
-/** The two buttons of the cockpit ("Simulate emergency", "Reset") and the dropdown of the dispatcher. */
+/** The two buttons of the cockpit ("Simulate emergency", "Reset") and the controls of the dispatcher. */
 @RestController
 @RequestMapping("/api")
 class EmergencyController(
@@ -39,6 +39,12 @@ class EmergencyController(
     @PostMapping("/algorithm")
     fun selectAlgorithm(@RequestParam name: Algorithm) {
         simulation.selectAlgorithm(name)
+        handler.broadcast(simulation.snapshot())
+    }
+
+    @PostMapping("/traffic")
+    fun setTraffic(@RequestParam count: Int) {
+        simulation.setTrafficCount(count)
         handler.broadcast(simulation.snapshot())
     }
 
