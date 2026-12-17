@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react'
 import type { MapMessage, StateMessage, Vehicle } from '../types'
 
 const CELL = 32 // size of one grid cell in CSS pixels
+const LANE = 0.25 // distance of a lane from the middle of the road, in cells
+const TURN_RADIUS = 10 // rounded corners of the highlighted route, in pixels
 
 const COLORS = {
   background: '#070b14',
@@ -15,12 +17,22 @@ const COLORS = {
   route: '#3d8bff',
 }
 
-/** A vehicle glides from one cell to the next instead of jumping. */
+/** A point or a direction on the grid, in cells. */
+interface Point {
+  x: number
+  y: number
+}
+
+/**
+ * A vehicle glides from one cell to the next instead of jumping.
+ * from, control and to are a quadratic curve in the right-hand lane, so turns are round.
+ */
 interface Motion {
-  fromX: number
-  fromY: number
-  toX: number
-  toY: number
+  from: Point
+  control: Point
+  to: Point
+  cell: Point // the cell the server reported
+  heading: Point | null // direction of the last move, null before the first one
   start: number
   duration: number
 }
@@ -46,19 +58,11 @@ export default function CityCanvas({ map, state }: Props) {
         motions.current.set(vehicle.id, still(vehicle, now))
         continue
       }
-      if (old.toX === vehicle.x && old.toY === vehicle.y) continue
+      if (old.cell.x === vehicle.x && old.cell.y === vehicle.y) continue
 
-      const current = positionAt(old, now)
       // A slow vehicle moves less often, so it gets more time for the glide
       const duration = Math.min(Math.max(now - old.start, 200), 1500)
-      motions.current.set(vehicle.id, {
-        fromX: current.x,
-        fromY: current.y,
-        toX: vehicle.x,
-        toY: vehicle.y,
-        start: now,
-        duration,
-      })
+      motions.current.set(vehicle.id, move(old, vehicle, now, duration))
     }
   }, [state])
 
@@ -97,15 +101,44 @@ export default function CityCanvas({ map, state }: Props) {
   return <canvas ref={canvasRef} className="city-canvas" />
 }
 
-function still(vehicle: Vehicle, now: number): Motion {
-  return { fromX: vehicle.x, fromY: vehicle.y, toX: vehicle.x, toY: vehicle.y, start: now, duration: 1 }
+/** Shift from the middle of the road to the right-hand lane (y points down on the screen). */
+function laneOffset(heading: Point): Point {
+  return { x: -heading.y * LANE, y: heading.x * LANE }
 }
 
-function positionAt(motion: Motion, now: number) {
+function add(a: Point, b: Point): Point {
+  return { x: a.x + b.x, y: a.y + b.y }
+}
+
+/** Where the two lanes cross when the direction changes from "before" to "after" in this cell. */
+function turnPoint(cell: Point, before: Point, after: Point): Point {
+  const straight = before.x === after.x && before.y === after.y
+  return straight ? add(cell, laneOffset(after)) : add(add(cell, laneOffset(before)), laneOffset(after))
+}
+
+function still(vehicle: Vehicle, now: number): Motion {
+  const point = { x: vehicle.x, y: vehicle.y }
+  return { from: point, control: point, to: point, cell: point, heading: null, start: now, duration: 1 }
+}
+
+function move(old: Motion, vehicle: Vehicle, now: number, duration: number): Motion {
+  const cell = { x: vehicle.x, y: vehicle.y }
+  const heading = { x: Math.sign(cell.x - old.cell.x), y: Math.sign(cell.y - old.cell.y) }
+  const from = positionAt(old, now)
+  const to = add(cell, laneOffset(heading))
+  const turned = old.heading && (old.heading.x !== heading.x || old.heading.y !== heading.y)
+  const control = turned
+    ? turnPoint(old.cell, old.heading!, heading)
+    : { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }
+  return { from, control, to, cell, heading, start: now, duration }
+}
+
+function positionAt(motion: Motion, now: number): Point {
   const t = Math.min((now - motion.start) / motion.duration, 1)
+  const u = 1 - t
   return {
-    x: motion.fromX + (motion.toX - motion.fromX) * t,
-    y: motion.fromY + (motion.toY - motion.fromY) * t,
+    x: u * u * motion.from.x + 2 * u * t * motion.control.x + t * t * motion.to.x,
+    y: u * u * motion.from.y + 2 * u * t * motion.control.y + t * t * motion.to.y,
   }
 }
 
@@ -168,14 +201,26 @@ function drawRoute(ctx: CanvasRenderingContext2D, state: StateMessage, motions: 
   const ambulance = state.ambulances.find((a) => a.id === id)
   if (!motion || !ambulance) return
 
-  const points = [{ x: ambulance.x, y: ambulance.y }, ...emergency.route]
+  // The route follows the right-hand lane of every road it uses
+  const cells = [{ x: ambulance.x, y: ambulance.y }, ...emergency.route]
+  const headings = cells.slice(1).map((c, i) => ({ x: c.x - cells[i].x, y: c.y - cells[i].y }))
+  const points = cells.map((c, i) =>
+    turnPoint(c, headings[i - 1] ?? headings[i], headings[i] ?? headings[i - 1]),
+  )
+
+  const pixel = (p: Point) => ({ x: p.x * CELL + CELL / 2, y: p.y * CELL + CELL / 2 })
+  const start = pixel(positionAt(motion, performance.now()))
   ctx.beginPath()
-  points.forEach((p, i) => {
-    const px = p.x * CELL + CELL / 2
-    const py = p.y * CELL + CELL / 2
-    if (i === 0) ctx.moveTo(px, py)
-    else ctx.lineTo(px, py)
-  })
+  ctx.moveTo(start.x, start.y)
+  for (let i = 0; i < points.length; i++) {
+    const p = pixel(points[i])
+    const next = points[i + 1]
+    if (i === 0 || !next) ctx.lineTo(p.x, p.y)
+    else {
+      const n = pixel(next)
+      ctx.arcTo(p.x, p.y, n.x, n.y, TURN_RADIUS)
+    }
+  }
   ctx.lineWidth = 5
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
@@ -200,7 +245,7 @@ function drawCar(ctx: CanvasRenderingContext2D, x: number, y: number, inEmergenc
     ctx.globalAlpha = 1
   }
   ctx.beginPath()
-  ctx.arc(cx, cy, CELL * 0.26, 0, Math.PI * 2)
+  ctx.arc(cx, cy, CELL * 0.22, 0, Math.PI * 2)
   ctx.fillStyle = inEmergency ? COLORS.emergency : COLORS.accent
   ctx.fill()
   ctx.lineWidth = 2
@@ -209,7 +254,7 @@ function drawCar(ctx: CanvasRenderingContext2D, x: number, y: number, inEmergenc
 }
 
 function drawAmbulance(ctx: CanvasRenderingContext2D, x: number, y: number, label: string, lightsOn: boolean, now: number) {
-  const size = CELL * 0.56
+  const size = CELL * 0.44
   const left = x * CELL + (CELL - size) / 2
   const top = y * CELL + (CELL - size) / 2
   if (lightsOn) {
@@ -228,7 +273,7 @@ function drawAmbulance(ctx: CanvasRenderingContext2D, x: number, y: number, labe
   ctx.fill()
 
   ctx.fillStyle = lightsOn && Math.floor(now / 150) % 2 === 0 ? COLORS.white : COLORS.ink
-  ctx.font = '600 11px "Outfit Variable", sans-serif'
+  ctx.font = '600 10px "Outfit Variable", sans-serif'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.fillText(label, left + size / 2, top + size / 2 + 0.5)
