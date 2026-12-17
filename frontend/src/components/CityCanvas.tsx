@@ -32,7 +32,7 @@ interface Motion {
   control: Point
   to: Point
   cell: Point // the cell the server reported
-  heading: Point | null // direction of the last move, null before the first one
+  heading: Point | null // direction of travel, null before the first move
   start: number
   duration: number
 }
@@ -58,11 +58,11 @@ export default function CityCanvas({ map, state }: Props) {
         motions.current.set(vehicle.id, still(vehicle, now))
         continue
       }
-      if (old.cell.x === vehicle.x && old.cell.y === vehicle.y) continue
+      const sameCell = old.cell.x === vehicle.x && old.cell.y === vehicle.y
+      const sameHeading = (old.heading?.x ?? 0) === vehicle.dx && (old.heading?.y ?? 0) === vehicle.dy
+      if (sameCell && sameHeading) continue
 
-      // A slow vehicle moves less often, so it gets more time for the glide
-      const duration = Math.min(Math.max(now - old.start, 200), 1500)
-      motions.current.set(vehicle.id, move(old, vehicle, now, duration))
+      motions.current.set(vehicle.id, move(old, vehicle, now))
     }
   }, [state])
 
@@ -116,21 +116,29 @@ function turnPoint(cell: Point, before: Point, after: Point): Point {
   return straight ? add(cell, laneOffset(after)) : add(add(cell, laneOffset(before)), laneOffset(after))
 }
 
-function still(vehicle: Vehicle, now: number): Motion {
-  const point = { x: vehicle.x, y: vehicle.y }
-  return { from: point, control: point, to: point, cell: point, heading: null, start: now, duration: 1 }
+function headingOf(vehicle: Vehicle): Point | null {
+  return vehicle.dx === 0 && vehicle.dy === 0 ? null : { x: vehicle.dx, y: vehicle.dy }
 }
 
-function move(old: Motion, vehicle: Vehicle, now: number, duration: number): Motion {
+function still(vehicle: Vehicle, now: number): Motion {
   const cell = { x: vehicle.x, y: vehicle.y }
-  const heading = { x: Math.sign(cell.x - old.cell.x), y: Math.sign(cell.y - old.cell.y) }
+  const heading = headingOf(vehicle)
+  const point = heading ? add(cell, laneOffset(heading)) : cell
+  return { from: point, control: point, to: point, cell, heading, start: now, duration: 1 }
+}
+
+function move(old: Motion, vehicle: Vehicle, now: number): Motion {
+  const cell = { x: vehicle.x, y: vehicle.y }
+  const heading = headingOf(vehicle)
+  if (!heading) return still(vehicle, now) // after "Reset": jump back to the start
+
   const from = positionAt(old, now)
   const to = add(cell, laneOffset(heading))
   const turned = old.heading && (old.heading.x !== heading.x || old.heading.y !== heading.y)
   const control = turned
     ? turnPoint(old.cell, old.heading!, heading)
     : { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }
-  return { from, control, to, cell, heading, start: now, duration }
+  return { from, control, to, cell, heading, start: now, duration: vehicle.moveMs }
 }
 
 function positionAt(motion: Motion, now: number): Point {

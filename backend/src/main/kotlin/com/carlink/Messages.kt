@@ -10,12 +10,16 @@ data class MapMessage(
     val rows: List<String>,
 )
 
-data class VehicleDto(val id: String, val x: Int, val y: Int)
+/** dx and dy are the direction of travel, moveMs is how long one cell takes: used for drawing. */
+data class VehicleDto(val id: String, val x: Int, val y: Int, val dx: Int, val dy: Int, val moveMs: Long)
 
 data class AmbulanceDto(
     val id: String,
     val x: Int,
     val y: Int,
+    val dx: Int,
+    val dy: Int,
+    val moveMs: Long,
     val status: AmbulanceStatus,
     val lightsOn: Boolean,
 )

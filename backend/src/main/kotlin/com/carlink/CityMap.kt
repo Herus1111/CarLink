@@ -51,4 +51,7 @@ class CityMap {
             Position(position.x - 1, position.y),
             Position(position.x + 1, position.y),
         ).filter { isRoad(it) }
+
+    /** A cell where three or four roads meet. */
+    fun isIntersection(position: Position): Boolean = roadNeighbors(position).size > 2
 }

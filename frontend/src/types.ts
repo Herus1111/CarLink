@@ -11,6 +11,9 @@ export interface Vehicle {
   id: string
   x: number
   y: number
+  dx: number // direction of travel, both 0 before the first move
+  dy: number
+  moveMs: number // time for one cell
 }
 
 export type AmbulanceStatus = 'PATROLLING' | 'RESPONDING' | 'ARRIVED'

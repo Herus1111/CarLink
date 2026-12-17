@@ -18,9 +18,22 @@ open class Vehicle(val id: String, private val start: Position) {
     /** The cell the vehicle came from, so it does not turn around without a reason. */
     var previous: Position? = null
 
+    /** Direction of travel, for example (1, 0) = east. It decides the lane. Null before the first move. */
+    var heading: Position? = null
+
+    /** The cell a randomly driving vehicle wants to enter. It is kept while the vehicle waits. */
+    var next: Position? = null
+
+    var cooldown = 0 // ticks until the vehicle may move again
+    var waiting = 0 // ticks the vehicle has been blocked
+
     open fun reset() {
         position = start
         previous = null
+        heading = null
+        next = null
+        cooldown = 0
+        waiting = 0
     }
 }
 
@@ -56,6 +69,10 @@ class Simulation(private val map: CityMap) {
         const val CAR_EVERY_TICKS = 2 // 400 ms per cell
         const val PATROL_EVERY_TICKS = 4 // 800 ms per cell, calm
         const val RESPONDING_EVERY_TICKS = 1 // 200 ms per cell, four times faster
+        const val TICK_MS = 200L
+
+        /** After this many blocked ticks (2 s) a randomly driving vehicle gives way. */
+        const val PATIENCE_TICKS = 10
 
         const val PASSENGERS = 2
         const val START_FUEL_PERCENT = 72.0
@@ -69,6 +86,8 @@ class Simulation(private val map: CityMap) {
         Ambulance(id = "ambulance-2", start = Position(22, 1)),
     )
 
+    private val vehicles: List<Vehicle> = listOf(car) + ambulances
+
     private var tick = 0L
     private var emergency: Emergency? = null
     private var lastEmergencyId = 0
@@ -78,26 +97,27 @@ class Simulation(private val map: CityMap) {
     private var targetSpeedKmh = 45.0
     private var fuelPercent = START_FUEL_PERCENT
 
-    /** Moves every vehicle whose turn it is by one cell. */
+    /** Moves every vehicle whose turn it is by one cell, if its lane is free. */
     @Synchronized
     fun step() {
         tick++
         val carDriving = emergency == null
-        if (carDriving && tick % CAR_EVERY_TICKS == 0L) driveRandomly(car)
-        updateTelemetry(carDriving)
 
-        for (ambulance in ambulances) {
+        // The responding ambulance moves first, so it gets a free intersection before the others
+        for (ambulance in ambulances.sortedBy { it.status != AmbulanceStatus.RESPONDING }) {
             when (ambulance.status) {
                 // While the routes are being searched, ambulances wait, so their start cells stay valid
                 AmbulanceStatus.PATROLLING ->
-                    if (emergency?.status != EmergencyStatus.DISPATCHING && tick % PATROL_EVERY_TICKS == 0L) {
-                        driveRandomly(ambulance)
+                    if (emergency?.status != EmergencyStatus.DISPATCHING) {
+                        driveRandomly(ambulance, PATROL_EVERY_TICKS)
                     }
-                AmbulanceStatus.RESPONDING ->
-                    if (tick % RESPONDING_EVERY_TICKS == 0L) driveAlongRoute(ambulance)
+                AmbulanceStatus.RESPONDING -> driveAlongRoute(ambulance)
                 AmbulanceStatus.ARRIVED -> Unit // stays with the car
             }
         }
+
+        if (carDriving) driveRandomly(car, CAR_EVERY_TICKS)
+        updateTelemetry(carDriving && car.waiting == 0)
     }
 
     /**
@@ -154,7 +174,9 @@ class Simulation(private val map: CityMap) {
         best.status = AmbulanceStatus.RESPONDING
         best.route.clear()
         best.route.addAll(routes.getValue(best.id).path!!.drop(1)) // the first cell is where it already is
-        if (best.route.isEmpty()) arrive(best)
+        best.cooldown = 0
+        best.waiting = 0
+        if (best.route.size <= 1) arrive(best)
     }
 
     @Synchronized
@@ -180,7 +202,14 @@ class Simulation(private val map: CityMap) {
     @Synchronized
     fun snapshot(): StateMessage =
         StateMessage(
-            car = VehicleDto(id = car.id, x = car.position.x, y = car.position.y),
+            car = VehicleDto(
+                id = car.id,
+                x = car.position.x,
+                y = car.position.y,
+                dx = car.heading?.x ?: 0,
+                dy = car.heading?.y ?: 0,
+                moveMs = CAR_EVERY_TICKS * TICK_MS,
+            ),
             telemetry = TelemetryDto(
                 speedKmh = speedKmh.roundToInt(),
                 // Idle at 800 rpm, then roughly proportional to the speed
@@ -204,24 +233,88 @@ class Simulation(private val map: CityMap) {
 
     /**
      * Picks a random road next to the vehicle, but not the one it just came from.
-     * Only in a dead end it turns around.
+     * Only in a dead end it turns around. If the lane is taken, the vehicle waits.
      */
-    private fun driveRandomly(vehicle: Vehicle) {
+    private fun driveRandomly(vehicle: Vehicle, everyTicks: Int) {
+        if (!isReady(vehicle)) return
+        val next = vehicle.next ?: chooseNext(vehicle) ?: return
+        vehicle.next = next
+
+        if (isFree(vehicle, next)) {
+            moveTo(vehicle, next, everyTicks)
+        } else if (++vehicle.waiting > PATIENCE_TICKS) {
+            giveWay(vehicle)
+        }
+    }
+
+    private fun chooseNext(vehicle: Vehicle): Position? {
         val neighbors = map.roadNeighbors(vehicle.position)
         val forward = neighbors.filter { it != vehicle.previous }
-        val options = forward.ifEmpty { neighbors }
-        if (options.isEmpty()) return
-
-        vehicle.previous = vehicle.position
-        vehicle.position = options.random(Random)
+        return forward.ifEmpty { neighbors }.randomOrNull(Random)
     }
 
+    /**
+     * Prevents endless blocking: after waiting too long, take any free road, also back.
+     * If there is none, turn around on the spot, which frees the lane for the vehicle behind.
+     */
+    private fun giveWay(vehicle: Vehicle) {
+        vehicle.waiting = 0
+        val free = map.roadNeighbors(vehicle.position).filter { isFree(vehicle, it) }
+        if (free.isNotEmpty()) {
+            vehicle.next = free.random(Random)
+            return
+        }
+
+        val back = vehicle.heading?.let { Position(-it.x, -it.y) } ?: return
+        if (vehicles.none { it !== vehicle && it.position == vehicle.position && it.heading == back }) {
+            vehicle.heading = back
+            vehicle.previous = vehicle.next
+            vehicle.next = null
+        }
+    }
+
+    /** The responding ambulance never changes its route because of others, it waits. */
     private fun driveAlongRoute(ambulance: Ambulance) {
-        val next = ambulance.route.removeFirstOrNull() ?: return
-        ambulance.previous = ambulance.position
-        ambulance.position = next
-        if (ambulance.route.isEmpty()) arrive(ambulance)
+        if (!isReady(ambulance)) return
+        val next = ambulance.route.firstOrNull() ?: return
+        if (!isFree(ambulance, next)) {
+            ambulance.waiting++
+            return
+        }
+        ambulance.route.removeFirst()
+        moveTo(ambulance, next, RESPONDING_EVERY_TICKS)
+        // The last cell of the route is the car itself: stop right next to it
+        if (ambulance.route.size <= 1) arrive(ambulance)
     }
+
+    private fun isReady(vehicle: Vehicle): Boolean {
+        if (vehicle.cooldown > 0) vehicle.cooldown--
+        return vehicle.cooldown == 0
+    }
+
+    /**
+     * A cell has one lane per direction, so oncoming traffic does not block.
+     * An intersection is used by only one vehicle at a time.
+     */
+    private fun isFree(vehicle: Vehicle, cell: Position): Boolean {
+        val heading = direction(vehicle.position, cell)
+        return vehicles.none { other ->
+            other !== vehicle &&
+                other.position == cell &&
+                (map.isIntersection(cell) || other.heading == null || other.heading == heading)
+        }
+    }
+
+    private fun moveTo(vehicle: Vehicle, cell: Position, everyTicks: Int) {
+        vehicle.heading = direction(vehicle.position, cell)
+        vehicle.previous = vehicle.position
+        vehicle.position = cell
+        vehicle.next = null
+        vehicle.waiting = 0
+        vehicle.cooldown = everyTicks
+    }
+
+    private fun direction(from: Position, to: Position) = Position(to.x - from.x, to.y - from.y)
 
     private fun arrive(ambulance: Ambulance) {
         ambulance.status = AmbulanceStatus.ARRIVED
@@ -232,6 +325,10 @@ class Simulation(private val map: CityMap) {
         id = id,
         x = position.x,
         y = position.y,
+        dx = heading?.x ?: 0,
+        dy = heading?.y ?: 0,
+        moveMs = TICK_MS *
+            if (status == AmbulanceStatus.RESPONDING) RESPONDING_EVERY_TICKS else PATROL_EVERY_TICKS,
         status = status,
         lightsOn = status == AmbulanceStatus.RESPONDING,
     )
