@@ -9,11 +9,11 @@ export interface MapMessage {
 
 export interface Vehicle {
   id: string
-  x: number
+  x: number // exact position in cells, a whole number is the middle of a cell
   y: number
-  dx: number // direction of travel, both 0 before the first move
-  dy: number
-  moveMs: number // time for one cell
+  angle: number // where the nose points, radians
+  cellX: number
+  cellY: number
 }
 
 export type AmbulanceStatus = 'PATROLLING' | 'RESPONDING' | 'ARRIVED'
@@ -64,6 +64,7 @@ export interface Emergency {
 
 export interface StateMessage {
   type: 'state'
+  time: number // simulated milliseconds
   algorithm: Algorithm // selected for the next emergency
   car: Vehicle
   telemetry: Telemetry

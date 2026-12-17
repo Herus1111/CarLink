@@ -1,5 +1,7 @@
 package com.carlink
 
+import com.fasterxml.jackson.annotation.JsonUnwrapped
+
 // Messages sent to the browser as JSON over the WebSocket.
 // "type" tells the frontend which kind of message it received.
 
@@ -10,16 +12,15 @@ data class MapMessage(
     val rows: List<String>,
 )
 
-/** dx and dy are the direction of travel, moveMs is how long one cell takes: used for drawing. */
-data class VehicleDto(val id: String, val x: Int, val y: Int, val dx: Int, val dy: Int, val moveMs: Long)
+/**
+ * x and y are the exact position in cells, angle is where the nose points (radians).
+ * cellX and cellY are the cell the vehicle is in.
+ */
+data class VehicleDto(val id: String, val x: Double, val y: Double, val angle: Double, val cellX: Int, val cellY: Int)
 
 data class AmbulanceDto(
-    val id: String,
-    val x: Int,
-    val y: Int,
-    val dx: Int,
-    val dy: Int,
-    val moveMs: Long,
+    // @JsonUnwrapped puts the fields of the vehicle directly into this JSON object
+    @field:JsonUnwrapped val vehicle: VehicleDto,
     val status: AmbulanceStatus,
     val lightsOn: Boolean,
 )
@@ -56,7 +57,7 @@ data class EmergencyDto(
     val algorithm: String,
     val candidates: List<CandidateDto>,
     val assignedAmbulanceId: String?,
-    /** Cells the dispatched ambulance still has to drive, from its position to the car. */
+    /** Cells the dispatched ambulance still has to drive, from its current cell to the car. */
     val route: List<Position>,
     val reroutes: Int,
     val driveSeconds: Double?, // how long the ambulance really drove, null until it arrives
@@ -65,6 +66,7 @@ data class EmergencyDto(
 
 data class StateMessage(
     val type: String = "state",
+    val time: Long, // simulated milliseconds, the frontend interpolates with it
     val algorithm: Algorithm, // selected in the dropdown, used for the next emergency
     val car: VehicleDto,
     val telemetry: TelemetryDto,

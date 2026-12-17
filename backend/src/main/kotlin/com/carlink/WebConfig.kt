@@ -19,15 +19,21 @@ class WebSocketConfig(private val handler: LiveUpdatesHandler) : WebSocketConfig
     }
 }
 
-/** Drives the simulation: one tick every 200 ms, then sends the new state to all browsers. */
+/** Drives the simulation: one tick about every 50 ms, then sends the new state to all browsers. */
 @Component
 class SimulationLoop(
     private val simulation: Simulation,
     private val handler: LiveUpdatesHandler,
 ) {
-    @Scheduled(fixedRate = 200)
+    private var last = System.nanoTime()
+
+    @Scheduled(fixedRate = 50)
     fun tick() {
-        simulation.step()
+        // Vehicles move by the time that really passed. The limit avoids jumps after a pause
+        val now = System.nanoTime()
+        val dt = ((now - last) / 1_000_000_000.0).coerceIn(0.001, 0.1)
+        last = now
+        simulation.step(dt)
         handler.broadcast(simulation.snapshot())
     }
 }

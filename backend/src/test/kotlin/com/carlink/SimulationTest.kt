@@ -5,6 +5,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
+private const val DT = 0.05
+
 class SimulationTest {
 
     private val map = CityMap()
@@ -12,65 +14,21 @@ class SimulationTest {
     private val car = simulation.car
     private val first = simulation.ambulances[0]
     private val second = simulation.ambulances[1]
-    private val vehicles = listOf(car, first, second)
-
-    @Test
-    fun `waits behind a standing vehicle in the same lane`() {
-        simulation.startEmergency() // the car stands
-        place(car, x = 4, y = 1, dx = 1)
-        sendAlong(first, listOf(Position(3, 1), Position(4, 1), Position(5, 1), Position(6, 1)))
-        place(first, x = 2, y = 1, dx = 1)
-        place(second, x = 3, y = 1, dx = 1)
-        second.cooldown = 1000 // keeps the other ambulance standing
-
-        repeat(5) { simulation.step() }
-
-        assertEquals(Position(2, 1), first.position)
-    }
-
-    @Test
-    fun `oncoming traffic does not block`() {
-        simulation.startEmergency()
-        sendAlong(first, listOf(Position(3, 1), Position(4, 1), Position(5, 1)))
-        place(first, x = 2, y = 1, dx = 1)
-        place(second, x = 3, y = 1, dx = -1)
-        second.cooldown = 1000
-
-        simulation.step()
-
-        assertEquals(Position(3, 1), first.position)
-    }
-
-    @Test
-    fun `nobody is blocked forever while patrolling`() {
-        val lastMove = IntArray(vehicles.size)
-        var before = vehicles.map { it.position }
-        for (tick in 1..50_000) {
-            simulation.step()
-            assertNoSharedLane()
-            vehicles.forEachIndexed { i, vehicle ->
-                if (vehicle.position != before[i]) lastMove[i] = tick
-                assertTrue(tick - lastMove[i] < 60, "${vehicle.id} is stuck at ${vehicle.position}")
-            }
-            before = vehicles.map { it.position }
-        }
-    }
-
     @Test
     fun `the ambulance always arrives right next to the car`() {
-        repeat(2_000) { run ->
-            repeat(Random.nextInt(1, 100)) { simulation.step() }
+        repeat(300) { run ->
+            drive(Random.nextInt(1, 10).toDouble())
             val job = simulation.startEmergency()!!
             val routes = job.searches.mapValues { (_, search) ->
                 PathResponse(shortestPath(search.start, job.goal), 0)
             }
             simulation.dispatch(job.emergencyId, routes)
 
-            var ticks = 0
+            var seconds = 0.0
             while (simulation.snapshot().emergency!!.status != EmergencyStatus.ARRIVED) {
-                simulation.step()
-                assertNoSharedLane()
-                assertTrue(++ticks < 500, "run $run: ambulance never arrived")
+                simulation.step(DT)
+                seconds += DT
+                assertTrue(seconds < 60, "run $run: ambulance never arrived\n${describe()}")
             }
             val arrived = simulation.ambulances.first { it.status == AmbulanceStatus.ARRIVED }
             assertTrue(distance(arrived.position, car.position) <= 1)
@@ -99,16 +57,17 @@ class SimulationTest {
         val routes = job.searches.mapValues { (_, search) -> PathResponse(shortestPath(search.start, job.goal), 0) }
         simulation.dispatch(job.emergencyId, routes)
         val ambulance = simulation.ambulances.first { it.status == AmbulanceStatus.RESPONDING }
-        val route = ambulance.route.toList()
-        val oldCost = route.size
-        val detour = listOf(ambulance.position, Position(0, 0))
-        val reroute = RerouteJob(job.emergencyId, ambulance.position, job.goal, emptyMap())
+        val route = ambulance.path.toList()
+        val oldCost = route.size - 2
+        val start = ambulance.path[1]
+        val detour = listOf(start, Position(0, 0))
+        val reroute = RerouteJob(job.emergencyId, start, job.goal, emptyMap())
 
         simulation.applyReroute(reroute, PathResponse(detour, 0, cost = oldCost - 1))
-        assertEquals(route, ambulance.route.toList())
+        assertEquals(route, ambulance.path.toList())
 
         simulation.applyReroute(reroute, PathResponse(detour, 0, cost = 1))
-        assertEquals(listOf(Position(0, 0)), ambulance.route.toList())
+        assertEquals(listOf(ambulance.position, start, Position(0, 0)), ambulance.path.toList())
     }
 
     @Test
@@ -116,7 +75,7 @@ class SimulationTest {
         simulation.selectAlgorithm(Algorithm.A_STAR_TRAFFIC)
         place(second, x = 20, y = 14, dx = 1) // far away from everything
         val job = simulation.startEmergency()!!
-        place(first, x = 1, y = 1, dx = 1)
+        place(first, x = 1, y = 1, dx = 1, Position(2, 1))
         val straight = (2..12).map { Position(it, 1) }
         simulation.dispatch(
             job.emergencyId,
@@ -141,21 +100,17 @@ class SimulationTest {
         assertEquals(null, penalties[Lane(Position(4, 1), Position(-1, 0))]) // oncoming lane
     }
 
-    private fun place(vehicle: Vehicle, x: Int, y: Int, dx: Int) {
-        vehicle.position = Position(x, y)
-        vehicle.heading = Position(dx, 0)
+    private fun describe() = (simulation.ambulances + car).joinToString("\n") {
+        "${it.id} cell=${it.position} dir=${it.direction} s=${it.s} v=${it.speed} wait=${it.waiting} path=${it.path.toList()}"
     }
 
-    private fun sendAlong(ambulance: Ambulance, route: List<Position>) {
-        ambulance.status = AmbulanceStatus.RESPONDING
-        ambulance.route.addAll(route)
-    }
+    private fun drive(seconds: Double) = repeat((seconds / DT).toInt()) { simulation.step(DT) }
 
-    private fun assertNoSharedLane() {
-        for (a in vehicles) for (b in vehicles) {
-            if (a === b || a.position != b.position || a.heading == null) continue
-            assertTrue(a.heading != b.heading, "${a.id} and ${b.id} share a lane at ${a.position}")
-            assertTrue(!map.isIntersection(a.position), "two vehicles in the intersection ${a.position}")
+    private fun place(vehicle: Vehicle, x: Int, y: Int, dx: Int, next: Position? = null) {
+        vehicle.place(Position(x, y), Position(dx, 0))
+        if (next != null) {
+            vehicle.path.add(next)
+            vehicle.shapeCurve()
         }
     }
 

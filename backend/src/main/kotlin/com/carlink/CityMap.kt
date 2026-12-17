@@ -2,7 +2,11 @@ package com.carlink
 
 import org.springframework.stereotype.Component
 
-data class Position(val x: Int, val y: Int)
+data class Position(val x: Int, val y: Int) {
+    // "operator" lets us write a + b and a - b for positions and directions
+    operator fun plus(other: Position) = Position(x + other.x, y + other.y)
+    operator fun minus(other: Position) = Position(x - other.x, y - other.y)
+}
 
 /**
  * The city as a grid of cells. '.' is a road, '#' is a building.

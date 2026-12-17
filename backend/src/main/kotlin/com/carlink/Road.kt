@@ -1,0 +1,127 @@
+package com.carlink
+
+import com.carlink.DrivingConfig.BRAKING
+import com.carlink.DrivingConfig.MIN_GAP
+import com.carlink.DrivingConfig.STOP_MARGIN
+import com.carlink.DrivingConfig.TURN_MARGIN
+import kotlin.math.max
+import kotlin.math.min
+
+/** What limits a vehicle right now: the speed it may have and how far it may still move. */
+data class Limit(val speed: Double, val room: Double, val atGoal: Boolean)
+
+/**
+ * The right of way. Two rules keep vehicles apart:
+ * 1. In a lane, a vehicle keeps its distance to the one in front and brakes to its speed.
+ * 2. An intersection (and a cell where someone turns around) must be reserved before entering.
+ */
+class Road(private val map: CityMap) {
+
+    private val reserved = HashMap<Position, Vehicle>()
+
+    /** [goal] is the crashed car if this vehicle is the ambulance on the way to it. */
+    fun limitFor(vehicle: Vehicle, others: List<Vehicle>, goal: Vehicle?): Limit {
+        var speed = vehicle.maxSpeed
+        var room = Double.MAX_VALUE
+        var atGoal = false
+
+        // A local function can change the variables around it
+        fun stopAfter(distance: Double, speedThere: Double = 0.0) {
+            room = min(room, max(distance, 0.0))
+            speed = min(speed, speedToReach(speedThere, distance))
+        }
+
+        // How early an intersection has to be reserved, so that there is still room to brake
+        val reserveAt = vehicle.maxSpeed * vehicle.maxSpeed / (2 * BRAKING) + 1.0
+        var entry = -vehicle.s // distance to the start of path[k]
+
+        for (k in vehicle.path.indices) {
+            if (entry > reserveAt + 1) break // too far away to matter
+            if (vehicle.crashed && k > 0) break // goes nowhere, so it must not reserve anything
+            val cell = vehicle.path[k]
+            val direction = vehicle.directionAt(k)
+            val turn = vehicle.turnAt(k)
+            turnSpeed(turn)?.let { speed = min(speed, speedToReach(it, entry - TURN_MARGIN)) }
+
+            if (goal != null && cell == goal.position && k == vehicle.path.lastIndex) {
+                // Right next to the car: behind it in the same lane, or beside it from the other side
+                val carAt = if (goal.direction == direction) goal.s else 0.5
+                val distance = max(entry + carAt - MIN_GAP, 0.0)
+                atGoal = distance <= room // nothing else stops the ambulance earlier
+                stopAfter(distance)
+                break
+            }
+
+            val leader = others
+                .filter { it !== vehicle && it.position == cell && it.direction == direction }
+                .filter { k > 0 || isAhead(it, vehicle) }
+                .minByOrNull { it.s }
+            if (leader != null) {
+                stopAfter(entry + leader.s - MIN_GAP, leader.speed)
+                break // nothing behind the leader matters
+            }
+
+            if (k > 0) {
+                val holder = reserved[cell]
+                val needsReservation = map.isIntersection(cell) || turn == Turn.BACK
+                val blocked = when {
+                    holder === vehicle -> false
+                    holder != null -> true
+                    needsReservation && entry <= reserveAt -> !reserve(vehicle, k, others, goal)
+                    else -> false
+                }
+                if (blocked) {
+                    stopAfter(entry - STOP_MARGIN)
+                    break
+                }
+            }
+
+            entry += if (k == 0) vehicle.curve.length else 1.0
+        }
+        return Limit(speed, room, atGoal)
+    }
+
+    private fun isAhead(other: Vehicle, vehicle: Vehicle) =
+        other.s > vehicle.s || (other.s == vehicle.s && other.id > vehicle.id)
+
+    /** Only gives the cell away if the vehicle can also leave it again ("don't block the box"). */
+    private fun reserve(vehicle: Vehicle, k: Int, others: List<Vehicle>, goal: Vehicle?): Boolean {
+        val cell = vehicle.path[k]
+        if (others.any { it !== vehicle && it.position == cell }) return false
+
+        val exit = vehicle.path.getOrNull(k + 1)
+        if (exit != null) {
+            val exitDirection = exit - cell
+            val exitFull = others.any {
+                // The ambulance wants to stop right before the car, so the car does not count
+                it !== vehicle && it !== goal && it.position == exit && it.direction == exitDirection &&
+                    (it.speed < 0.2 || it.s < MIN_GAP)
+            }
+            if (exitFull) return false
+        }
+        reserved[cell] = vehicle
+        return true
+    }
+
+    /** For a vehicle that already stands in a cell without having asked for it, e.g. after Reset. */
+    fun occupy(vehicle: Vehicle) {
+        if (map.isIntersection(vehicle.position)) reserved[vehicle.position] = vehicle
+    }
+
+    /** Frees the cells the vehicle has left. */
+    fun releaseBehind(vehicle: Vehicle) {
+        if (vehicle.s < STOP_MARGIN) return // the back of the vehicle is still there
+        reserved.entries.removeIf { (cell, holder) -> holder === vehicle && cell !in vehicle.path }
+    }
+
+    /** Gives back everything except the cell the vehicle is in. */
+    fun releaseAhead(vehicle: Vehicle) {
+        reserved.entries.removeIf { (cell, holder) -> holder === vehicle && cell != vehicle.position }
+    }
+
+    fun releaseAll(vehicle: Vehicle) {
+        reserved.entries.removeIf { it.value === vehicle }
+    }
+
+    fun clear() = reserved.clear()
+}

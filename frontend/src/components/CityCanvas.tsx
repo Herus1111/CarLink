@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
-import type { MapMessage, StateMessage, Vehicle } from '../types'
+import { Interpolator, type Pose } from '../interpolation'
+import type { MapMessage, StateMessage } from '../types'
 
 const CELL = 32 // size of one grid cell in CSS pixels
 const LANE = 0.25 // distance of a lane from the middle of the road, in cells
@@ -23,20 +24,6 @@ interface Point {
   y: number
 }
 
-/**
- * A vehicle glides from one cell to the next instead of jumping.
- * from, control and to are a quadratic curve in the right-hand lane, so turns are round.
- */
-interface Motion {
-  from: Point
-  control: Point
-  to: Point
-  cell: Point // the cell the server reported
-  heading: Point | null // direction of travel, null before the first move
-  start: number
-  duration: number
-}
-
 interface Props {
   map: MapMessage
   state: StateMessage | null
@@ -44,26 +31,12 @@ interface Props {
 
 export default function CityCanvas({ map, state }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const motions = useRef(new Map<string, Motion>())
+  const interpolator = useRef(new Interpolator())
   const stateRef = useRef<StateMessage | null>(null)
   stateRef.current = state
 
-  // Every new state from the server starts a new glide for vehicles that moved
   useEffect(() => {
-    if (!state) return
-    const now = performance.now()
-    for (const vehicle of [state.car, ...state.ambulances]) {
-      const old = motions.current.get(vehicle.id)
-      if (!old) {
-        motions.current.set(vehicle.id, still(vehicle, now))
-        continue
-      }
-      const sameCell = old.cell.x === vehicle.x && old.cell.y === vehicle.y
-      const sameHeading = (old.heading?.x ?? 0) === vehicle.dx && (old.heading?.y ?? 0) === vehicle.dy
-      if (sameCell && sameHeading) continue
-
-      motions.current.set(vehicle.id, move(old, vehicle, now))
-    }
+    if (state) interpolator.current.add(state.time, [state.car, ...state.ambulances], performance.now())
   }, [state])
 
   // Redraw on every animation frame
@@ -82,15 +55,15 @@ export default function CityCanvas({ map, state }: Props) {
     const draw = () => {
       const now = performance.now()
       const current = stateRef.current
+      const poses = interpolator.current.posesAt(now)
       drawCity(ctx, map)
-      if (current?.emergency) drawRoute(ctx, current, motions.current)
-      for (const [id, motion] of motions.current) {
-        const p = positionAt(motion, now)
-        if (id === 'car') drawCar(ctx, p.x, p.y, current?.emergency != null, now)
-        else {
-          const lights = current?.ambulances.find((a) => a.id === id)?.lightsOn ?? false
-          drawAmbulance(ctx, p.x, p.y, id.replace('ambulance-', ''), lights, now)
-        }
+      if (current?.emergency) drawRoute(ctx, current, poses)
+
+      const car = poses.get('car')
+      if (car) drawCar(ctx, car, current?.emergency != null, now)
+      for (const ambulance of current?.ambulances ?? []) {
+        const pose = poses.get(ambulance.id)
+        if (pose) drawAmbulance(ctx, pose, ambulance.id.replace('ambulance-', ''), ambulance.lightsOn, now)
       }
       frame = requestAnimationFrame(draw)
     }
@@ -114,40 +87,6 @@ function add(a: Point, b: Point): Point {
 function turnPoint(cell: Point, before: Point, after: Point): Point {
   const straight = before.x === after.x && before.y === after.y
   return straight ? add(cell, laneOffset(after)) : add(add(cell, laneOffset(before)), laneOffset(after))
-}
-
-function headingOf(vehicle: Vehicle): Point | null {
-  return vehicle.dx === 0 && vehicle.dy === 0 ? null : { x: vehicle.dx, y: vehicle.dy }
-}
-
-function still(vehicle: Vehicle, now: number): Motion {
-  const cell = { x: vehicle.x, y: vehicle.y }
-  const heading = headingOf(vehicle)
-  const point = heading ? add(cell, laneOffset(heading)) : cell
-  return { from: point, control: point, to: point, cell, heading, start: now, duration: 1 }
-}
-
-function move(old: Motion, vehicle: Vehicle, now: number): Motion {
-  const cell = { x: vehicle.x, y: vehicle.y }
-  const heading = headingOf(vehicle)
-  if (!heading) return still(vehicle, now) // after "Reset": jump back to the start
-
-  const from = positionAt(old, now)
-  const to = add(cell, laneOffset(heading))
-  const turned = old.heading && (old.heading.x !== heading.x || old.heading.y !== heading.y)
-  const control = turned
-    ? turnPoint(old.cell, old.heading!, heading)
-    : { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }
-  return { from, control, to, cell, heading, start: now, duration: vehicle.moveMs }
-}
-
-function positionAt(motion: Motion, now: number): Point {
-  const t = Math.min((now - motion.start) / motion.duration, 1)
-  const u = 1 - t
-  return {
-    x: u * u * motion.from.x + 2 * u * t * motion.control.x + t * t * motion.to.x,
-    y: u * u * motion.from.y + 2 * u * t * motion.control.y + t * t * motion.to.y,
-  }
 }
 
 function isRoad(map: MapMessage, x: number, y: number) {
@@ -201,29 +140,29 @@ function line(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number,
 }
 
 /** The highlighted route: from the ambulance along the remaining cells to the car. */
-function drawRoute(ctx: CanvasRenderingContext2D, state: StateMessage, motions: Map<string, Motion>) {
+function drawRoute(ctx: CanvasRenderingContext2D, state: StateMessage, poses: Map<string, Pose>) {
   const emergency = state.emergency
   const id = emergency?.assignedAmbulanceId
-  if (!emergency || !id || emergency.route.length === 0) return
-  const motion = motions.get(id)
-  const ambulance = state.ambulances.find((a) => a.id === id)
-  if (!motion || !ambulance) return
+  if (!emergency || !id || emergency.route.length < 2) return
+  const ambulance = poses.get(id)
+  if (!ambulance) return
 
   // The route follows the right-hand lane of every road it uses
-  const cells = [{ x: ambulance.x, y: ambulance.y }, ...emergency.route]
+  const cells = emergency.route
   const headings = cells.slice(1).map((c, i) => ({ x: c.x - cells[i].x, y: c.y - cells[i].y }))
   const points = cells.map((c, i) =>
     turnPoint(c, headings[i - 1] ?? headings[i], headings[i] ?? headings[i - 1]),
   )
 
   const pixel = (p: Point) => ({ x: p.x * CELL + CELL / 2, y: p.y * CELL + CELL / 2 })
-  const start = pixel(positionAt(motion, performance.now()))
+  const start = pixel(ambulance)
   ctx.beginPath()
   ctx.moveTo(start.x, start.y)
-  for (let i = 0; i < points.length; i++) {
+  // points[0] belongs to the cell the ambulance is in, the line starts at the ambulance instead
+  for (let i = 1; i < points.length; i++) {
     const p = pixel(points[i])
     const next = points[i + 1]
-    if (i === 0 || !next) ctx.lineTo(p.x, p.y)
+    if (!next) ctx.lineTo(p.x, p.y)
     else {
       const n = pixel(next)
       ctx.arcTo(p.x, p.y, n.x, n.y, TURN_RADIUS)
@@ -238,51 +177,54 @@ function drawRoute(ctx: CanvasRenderingContext2D, state: StateMessage, motions: 
   ctx.globalAlpha = 1
 }
 
-function drawCar(ctx: CanvasRenderingContext2D, x: number, y: number, inEmergency: boolean, now: number) {
-  const cx = x * CELL + CELL / 2
-  const cy = y * CELL + CELL / 2
+/** A rounded rectangle turned in the direction of travel. Sizes are in pixels. */
+function drawBody(ctx: CanvasRenderingContext2D, pose: Pose, length: number, width: number, fill: string, edge?: string) {
+  ctx.save()
+  ctx.translate(pose.x * CELL + CELL / 2, pose.y * CELL + CELL / 2)
+  ctx.rotate(pose.angle)
+  ctx.beginPath()
+  ctx.roundRect(-length / 2, -width / 2, length, width, 3)
+  ctx.fillStyle = fill
+  ctx.fill()
+  if (edge) {
+    ctx.lineWidth = 1.5
+    ctx.strokeStyle = edge
+    ctx.stroke()
+  }
+  ctx.restore()
+}
+
+function drawCar(ctx: CanvasRenderingContext2D, pose: Pose, inEmergency: boolean, now: number) {
   if (inEmergency) {
     // A thin red ring that slowly pulses
     const pulse = (now % 1200) / 1200
     ctx.beginPath()
-    ctx.arc(cx, cy, CELL * (0.35 + pulse * 0.3), 0, Math.PI * 2)
+    ctx.arc(pose.x * CELL + CELL / 2, pose.y * CELL + CELL / 2, CELL * (0.35 + pulse * 0.3), 0, Math.PI * 2)
     ctx.lineWidth = 1.5
     ctx.strokeStyle = COLORS.emergency
     ctx.globalAlpha = 1 - pulse
     ctx.stroke()
     ctx.globalAlpha = 1
   }
-  ctx.beginPath()
-  ctx.arc(cx, cy, CELL * 0.22, 0, Math.PI * 2)
-  ctx.fillStyle = inEmergency ? COLORS.emergency : COLORS.accent
-  ctx.fill()
-  ctx.lineWidth = 2
-  ctx.strokeStyle = COLORS.white
-  ctx.stroke()
+  drawBody(ctx, pose, 17, 11, inEmergency ? COLORS.emergency : COLORS.accent, COLORS.white)
 }
 
-function drawAmbulance(ctx: CanvasRenderingContext2D, x: number, y: number, label: string, lightsOn: boolean, now: number) {
-  const size = CELL * 0.44
-  const left = x * CELL + (CELL - size) / 2
-  const top = y * CELL + (CELL - size) / 2
-  if (lightsOn) {
-    // Flashing blue light: on for 150 ms, off for 150 ms
-    const on = Math.floor(now / 150) % 2 === 0
-    if (on) {
-      ctx.beginPath()
-      ctx.arc(left + size / 2, top + size / 2, CELL * 0.55, 0, Math.PI * 2)
-      ctx.fillStyle = 'rgba(61, 139, 255, 0.45)'
-      ctx.fill()
-    }
+function drawAmbulance(ctx: CanvasRenderingContext2D, pose: Pose, label: string, lightsOn: boolean, now: number) {
+  const x = pose.x * CELL + CELL / 2
+  const y = pose.y * CELL + CELL / 2
+  // Flashing blue light: on for 150 ms, off for 150 ms
+  const flash = lightsOn && Math.floor(now / 150) % 2 === 0
+  if (flash) {
+    ctx.beginPath()
+    ctx.arc(x, y, CELL * 0.55, 0, Math.PI * 2)
+    ctx.fillStyle = 'rgba(61, 139, 255, 0.45)'
+    ctx.fill()
   }
-  ctx.beginPath()
-  ctx.roundRect(left, top, size, size, 3)
-  ctx.fillStyle = lightsOn && Math.floor(now / 150) % 2 === 0 ? COLORS.accent : COLORS.white
-  ctx.fill()
+  drawBody(ctx, pose, 18, 12, flash ? COLORS.accent : COLORS.white)
 
-  ctx.fillStyle = lightsOn && Math.floor(now / 150) % 2 === 0 ? COLORS.white : COLORS.ink
+  ctx.fillStyle = flash ? COLORS.white : COLORS.ink
   ctx.font = '600 10px "Outfit Variable", sans-serif'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.fillText(label, left + size / 2, top + size / 2 + 0.5)
+  ctx.fillText(label, x, y + 0.5)
 }

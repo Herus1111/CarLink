@@ -114,7 +114,7 @@ function FleetRow({ name, vehicle, status }: { name: string; vehicle: Vehicle; s
       <span>{name}</span>
       <span className="muted">{status}</span>
       <span className="muted mono">
-        {vehicle.x}, {vehicle.y}
+        {vehicle.cellX}, {vehicle.cellY}
       </span>
     </li>
   )

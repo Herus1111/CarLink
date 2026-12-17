@@ -17,8 +17,8 @@ private val DIRECTIONS = listOf(Position(1, 0), Position(-1, 0), Position(0, 1),
 fun trafficPenalties(map: CityMap, others: List<Vehicle>): Map<Lane, Int> {
     val penalties = mutableMapOf<Lane, Int>()
     for (vehicle in others) {
-        val heading = vehicle.heading ?: continue // has not moved yet
-        val penalty = if (vehicle.waiting > 0) STANDING_PENALTY else SLOW_PENALTY
+        val heading = vehicle.direction
+        val penalty = if (vehicle.waiting > 0.5) STANDING_PENALTY else SLOW_PENALTY
 
         if (map.isIntersection(vehicle.position)) {
             // Only one vehicle fits in an intersection, so it is busy from every side
