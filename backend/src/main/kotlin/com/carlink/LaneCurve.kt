@@ -101,5 +101,5 @@ fun laneCurve(cell: Position, from: Position, to: Position): LaneCurve {
 fun turnAroundCurve(now: Pose, cell: Position, newDirection: Position): LaneCurve {
     val forward = Point(-newDirection.x.toDouble(), -newDirection.y.toDouble())
     val end = cell.toPoint() + newDirection.toPoint() * 0.5 + laneOffset(newDirection)
-    return LaneCurve(now.point, now.point + forward * 0.5, end + forward * 0.8, end, Turn.BACK)
+    return LaneCurve(now.point, now.point + forward * 0.25, end + forward * 0.45, end, Turn.BACK)
 }

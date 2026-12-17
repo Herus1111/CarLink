@@ -52,12 +52,19 @@ class Road(private val map: CityMap) {
                 break
             }
 
-            val leader = others
-                .filter { it !== vehicle && it.position == cell && it.direction == direction }
-                .filter { k > 0 || isAhead(it, vehicle) }
-                .minByOrNull { it.s }
+            var leader: Vehicle? = null
+            var leaderAt = Double.MAX_VALUE // how far into the cell the nearest one in front is
+            for (other in others) {
+                if (other === vehicle || other.position != cell) continue
+                val at = placeInLane(other, direction) ?: continue
+                val ahead = k > 0 || at > vehicle.s || (at == vehicle.s && other.id > vehicle.id)
+                if (ahead && at < leaderAt) {
+                    leader = other
+                    leaderAt = at
+                }
+            }
             if (leader != null) {
-                stopAfter(entry + leader.s - MIN_GAP, leader.speed)
+                stopAfter(entry + leaderAt - MIN_GAP, if (leader.direction == direction) leader.speed else 0.0)
                 break // nothing behind the leader matters
             }
 
@@ -81,8 +88,18 @@ class Road(private val map: CityMap) {
         return Limit(speed, room, atGoal)
     }
 
-    private fun isAhead(other: Vehicle, vehicle: Vehicle) =
-        other.s > vehicle.s || (other.s == vehicle.s && other.id > vehicle.id)
+    /**
+     * How far [other] is into the cell, seen from a lane with this [direction].
+     * Null if it is not in that lane: oncoming traffic does not matter.
+     */
+    private fun placeInLane(other: Vehicle, direction: Position): Double? {
+        if (other.direction == direction) return other.s
+        if (other.curve.turn != Turn.BACK) return null
+
+        // A vehicle that is turning around is still in the way of those behind it
+        val point = other.pose().point
+        return (point.x - other.position.x) * direction.x + (point.y - other.position.y) * direction.y + 0.5
+    }
 
     /** Only gives the cell away if the vehicle can also leave it again ("don't block the box"). */
     private fun reserve(vehicle: Vehicle, k: Int, others: List<Vehicle>, goal: Vehicle?): Boolean {

@@ -69,6 +69,8 @@ export interface StateMessage {
   car: Vehicle
   telemetry: Telemetry
   ambulances: Ambulance[]
+  traffic: Vehicle[]
+  trafficCount: number
   emergency: Emergency | null
 }
 

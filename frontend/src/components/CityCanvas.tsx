@@ -16,6 +16,7 @@ const COLORS = {
   ink: '#070b14',
   emergency: '#e5484d',
   route: '#3d8bff',
+  traffic: '#5d6a85',
 }
 
 /** A point or a direction on the grid, in cells. */
@@ -36,7 +37,7 @@ export default function CityCanvas({ map, state }: Props) {
   stateRef.current = state
 
   useEffect(() => {
-    if (state) interpolator.current.add(state.time, [state.car, ...state.ambulances], performance.now())
+    if (state) interpolator.current.add(state.time, [state.car, ...state.ambulances, ...state.traffic], performance.now())
   }, [state])
 
   // Redraw on every animation frame
@@ -59,6 +60,10 @@ export default function CityCanvas({ map, state }: Props) {
       drawCity(ctx, map)
       if (current?.emergency) drawRoute(ctx, current, poses)
 
+      for (const other of current?.traffic ?? []) {
+        const pose = poses.get(other.id)
+        if (pose) drawBody(ctx, pose, 15, 9, COLORS.traffic)
+      }
       const car = poses.get('car')
       if (car) drawCar(ctx, car, current?.emergency != null, now)
       for (const ambulance of current?.ambulances ?? []) {

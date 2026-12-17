@@ -121,6 +121,22 @@ class DrivingTest {
     }
 
     @Test
+    fun `does not drive into a vehicle that is turning around`() {
+        val follower = vehicle("a", x = 2)
+        // Just started to turn: already counts as westbound, but is still in the eastbound lane
+        val turning = Vehicle("b", 1.0).apply {
+            place(Position(4, 1), Position(1, 0))
+            curve = turnAroundCurve(pose(), position, Position(-1, 0))
+            direction = Position(-1, 0)
+            s = 0.0
+        }
+
+        repeat(100) { move(follower, listOf(follower, turning)) }
+
+        assertTrue(turning.pose().point.x - follower.pose().point.x >= DrivingConfig.MIN_GAP - 0.01)
+    }
+
+    @Test
     fun `waits at an intersection that someone else has reserved`() {
         val first = vehicle("a", x = 6) // the next cell (7,1) is an intersection
         val second = Vehicle("b", 1.0).apply {

@@ -3,6 +3,7 @@ package com.carlink
 import org.springframework.stereotype.Service
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -46,6 +47,11 @@ class Simulation(private val map: CityMap) {
         /** After this many seconds it turns around. */
         const val TURN_AROUND_AFTER = 6.0
 
+        /** A traffic car that still stands after this is moved to a free road somewhere else. */
+        const val RELOCATE_AFTER = 12.0
+
+        const val DEFAULT_TRAFFIC = 15
+
         /** How many cells ahead a randomly driving vehicle has decided on. */
         const val PLAN_AHEAD = 8
 
@@ -64,7 +70,20 @@ class Simulation(private val map: CityMap) {
     val ambulances = listOf(Ambulance("ambulance-1"), Ambulance("ambulance-2"))
 
     private val road = Road(map)
-    private val vehicles: List<Vehicle> = listOf(car) + ambulances
+    val traffic = mutableListOf<TrafficCar>()
+    private var trafficCount = DEFAULT_TRAFFIC
+    private var lastTrafficId = 0
+
+    /** How often a stuck traffic car had to be moved. Should stay rare. */
+    private var relocationCount = 0
+    val relocations: Int get() = relocationCount // others may only read it
+
+    // A getter without a field: the list is put together each time it is used
+    private val vehicles: List<Vehicle> get() = listOf(car) + ambulances + traffic
+
+    private val roadCells = (0 until map.height)
+        .flatMap { y -> (0 until map.width).map { x -> Position(x, y) } }
+        .filter { map.isRoad(it) }
 
     private var time = 0.0 // seconds simulated so far
     private var emergency: Emergency? = null
@@ -82,12 +101,47 @@ class Simulation(private val map: CityMap) {
         car.place(Position(10, 6), Position(1, 0))
         ambulances[0].place(Position(1, 14), Position(-1, 0))
         ambulances[1].place(Position(22, 1), Position(1, 0))
-        for (vehicle in vehicles) {
+        traffic.clear()
+        for (vehicle in listOf(car) + ambulances) {
             extendPath(vehicle)
             vehicle.s = vehicle.curve.length / 2
             road.occupy(vehicle)
         }
+        fillTraffic()
     }
+
+    /** Takes effect at once: the newest cars disappear, new ones appear on free roads. */
+    @Synchronized
+    fun setTrafficCount(count: Int) {
+        trafficCount = count
+        while (traffic.size > trafficCount) road.releaseAll(traffic.removeLast())
+        fillTraffic()
+    }
+
+    private fun fillTraffic() {
+        while (traffic.size < trafficCount) {
+            val car = TrafficCar("traffic-${++lastTrafficId}")
+            if (!placeSomewhere(car)) return // the city is full
+            traffic.add(car)
+        }
+    }
+
+    /** Puts a vehicle on a free piece of road, as far from the others as possible. */
+    private fun placeSomewhere(vehicle: Vehicle): Boolean {
+        val others = vehicles.filter { it !== vehicle }
+        fun freeCells(distance: Int) = roadCells.filter { cell ->
+            !map.isIntersection(cell) && others.none { manhattan(it.position, cell) < distance }
+        }
+
+        val cell = freeCells(3).ifEmpty { freeCells(1) }.randomOrNull(Random) ?: return false
+        val direction = map.roadNeighbors(cell).random(Random) - cell
+        vehicle.place(cell, direction)
+        extendPath(vehicle)
+        vehicle.s = vehicle.curve.length / 2
+        return true
+    }
+
+    private fun manhattan(a: Position, b: Position) = abs(a.x - b.x) + abs(a.y - b.y)
 
     /** Lets [dt] seconds pass. */
     @Synchronized
@@ -143,12 +197,23 @@ class Simulation(private val map: CityMap) {
         vehicle.s = min(vehicle.s, vehicle.curve.length)
     }
 
-    /** Adds random cells until the vehicle knows where it goes. Only in a dead end it turns back. */
+    /**
+     * Makes sure the vehicle knows where it goes. A traffic car gets the way to a random destination,
+     * the car and the patrolling ambulances wander. Only in a dead end a vehicle turns back.
+     */
     private fun extendPath(vehicle: Vehicle) {
         val hadNoNextCell = vehicle.path.size == 1
         while (vehicle.path.size < PLAN_AHEAD) {
             val last = vehicle.path.last()
             val before = if (vehicle.path.size > 1) vehicle.path[vehicle.path.size - 2] else last - vehicle.direction
+
+            if (vehicle is TrafficCar) {
+                val route = RoadRouter.route(map, last, before, roadCells.random(Random))
+                if (!route.isNullOrEmpty()) {
+                    vehicle.path.addAll(route)
+                    continue
+                }
+            }
             val neighbors = map.roadNeighbors(last)
             val next = neighbors.filter { it != before }.ifEmpty { neighbors }.randomOrNull(Random) ?: break
             vehicle.path.add(next)
@@ -167,7 +232,10 @@ class Simulation(private val map: CityMap) {
         if (vehicle.waiting > 1.0) road.releaseAhead(vehicle) // do not sit on an intersection
         if (isResponding(vehicle)) return
 
-        if (vehicle.waiting > TURN_AROUND_AFTER) {
+        if (vehicle is TrafficCar && vehicle.waiting > RELOCATE_AFTER) {
+            road.releaseAll(vehicle)
+            if (placeSomewhere(vehicle)) relocationCount++
+        } else if (vehicle.waiting > TURN_AROUND_AFTER) {
             turnAround(vehicle)
         } else if (vehicle.waiting > REPLAN_AFTER && !vehicle.replanned) {
             // Keep the next cell (the curve already leads there) and choose the rest again
@@ -191,7 +259,6 @@ class Simulation(private val map: CityMap) {
         vehicle.direction = back
         vehicle.curve = curve
         vehicle.s = 0.0
-        vehicle.waiting = 0.0
         extendPath(vehicle)
     }
 
@@ -234,10 +301,11 @@ class Simulation(private val map: CityMap) {
         algorithm = selected
     }
 
-    /** Only the traffic-aware search looks at other vehicles. The car is the goal, not an obstacle. */
+    /** Only the traffic-aware search looks at other vehicles. */
     private fun penaltiesFor(ambulance: Ambulance, algorithm: Algorithm): Map<Lane, Int> =
         if (algorithm == Algorithm.A_STAR_TRAFFIC) {
-            trafficPenalties(map, ambulances.filter { it !== ambulance })
+            // The car is the goal, not an obstacle
+            trafficPenalties(map, vehicles.filter { it !== ambulance && it !== car })
         } else {
             emptyMap()
         }
@@ -364,6 +432,8 @@ class Simulation(private val map: CityMap) {
                 rangeKm = (fuelPercent / 100 * FULL_TANK_RANGE_KM).roundToInt(),
             ),
             ambulances = ambulances.map { it.toAmbulanceDto() },
+            traffic = traffic.map { it.toDto() },
+            trafficCount = trafficCount,
             emergency = emergency?.toDto(),
         )
     }

@@ -9,6 +9,7 @@ object DrivingConfig {
     const val CAR_SPEED = 2.5
     const val PATROL_SPEED = 1.25
     const val RESPONDING_SPEED = 5.0
+    const val TRAFFIC_SPEED = 2.0
 
     // How fast the speed may change, cells per second per second
     const val ACCELERATION = 2.5

@@ -52,6 +52,9 @@ open class Vehicle(val id: String, var maxSpeed: Double) {
     fun pose(): Pose = curve.pose(s)
 }
 
+/** One of the other cars in the city. */
+class TrafficCar(id: String) : Vehicle(id, DrivingConfig.TRAFFIC_SPEED)
+
 class Ambulance(id: String) : Vehicle(id, DrivingConfig.PATROL_SPEED) {
     var status = AmbulanceStatus.PATROLLING
         // A custom setter: the top speed follows the status automatically

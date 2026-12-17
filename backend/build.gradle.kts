@@ -38,7 +38,7 @@ kotlin {
 tasks.test {
     useJUnitPlatform()
     testLogging {
-        events("passed", "failed")
+        events("passed", "failed", "standardOut")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     }
 }
