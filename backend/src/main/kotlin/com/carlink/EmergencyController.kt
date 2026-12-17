@@ -3,9 +3,10 @@ package com.carlink
 import org.slf4j.LoggerFactory
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 
-/** The two buttons of the cockpit: "Simulate emergency" and "Reset". */
+/** The two buttons of the cockpit ("Simulate emergency", "Reset") and the dropdown of the dispatcher. */
 @RestController
 @RequestMapping("/api")
 class EmergencyController(
@@ -24,14 +25,20 @@ class EmergencyController(
 
         try {
             // One search per ambulance, from the ambulance to the car, by road
-            val routes = job.ambulanceStarts.mapValues { (_, start) ->
-                pathfinding.findPath(map.rows, start, job.goal)
+            val routes = job.searches.mapValues { (_, search) ->
+                pathfinding.findPath(job.algorithm, map.rows, search.start, job.goal, search.penalties)
             }
             simulation.dispatch(job.emergencyId, routes)
         } catch (e: Exception) {
             log.error("Pathfinding failed", e)
             simulation.failDispatch(job.emergencyId, "Pathfinding service is not available")
         }
+        handler.broadcast(simulation.snapshot())
+    }
+
+    @PostMapping("/algorithm")
+    fun selectAlgorithm(@RequestParam name: Algorithm) {
+        simulation.selectAlgorithm(name)
         handler.broadcast(simulation.snapshot())
     }
 

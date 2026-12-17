@@ -42,7 +42,13 @@ data class ECall(
 )
 
 /** Route search result for one ambulance. pathLength is null if no route was found. */
-data class CandidateDto(val ambulanceId: String, val pathLength: Int?, val visited: Int)
+data class CandidateDto(
+    val ambulanceId: String,
+    val pathLength: Int?,
+    val cost: Int?, // path length plus traffic penalties (traffic-aware only)
+    val visited: Int,
+    val timeMs: Double,
+)
 
 data class EmergencyDto(
     val status: EmergencyStatus,
@@ -52,11 +58,14 @@ data class EmergencyDto(
     val assignedAmbulanceId: String?,
     /** Cells the dispatched ambulance still has to drive, from its position to the car. */
     val route: List<Position>,
+    val reroutes: Int,
+    val driveSeconds: Double?, // how long the ambulance really drove, null until it arrives
     val error: String?,
 )
 
 data class StateMessage(
     val type: String = "state",
+    val algorithm: Algorithm, // selected in the dropdown, used for the next emergency
     val car: VehicleDto,
     val telemetry: TelemetryDto,
     val ambulances: List<AmbulanceDto>,

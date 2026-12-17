@@ -1,6 +1,6 @@
 import CityCanvas from '../components/CityCanvas'
 import { useLiveState } from '../useLiveState'
-import type { Ambulance, Emergency, Vehicle } from '../types'
+import type { Algorithm, Ambulance, Emergency, StateMessage, Vehicle } from '../types'
 
 export default function DispatchPage() {
   const { map, state, connected } = useLiveState()
@@ -18,6 +18,7 @@ export default function DispatchPage() {
         </section>
 
         <aside className="side-panel">
+          {state && <AlgorithmSelect state={state} />}
           {state?.emergency && <EmergencyPanel emergency={state.emergency} />}
           <h2 className="section-title">Fleet</h2>
           <ul className="fleet">
@@ -36,6 +37,33 @@ const AMBULANCE_TEXT = { PATROLLING: 'Patrolling', RESPONDING: 'Responding', ARR
 
 function ambulanceText(ambulance: Ambulance) {
   return AMBULANCE_TEXT[ambulance.status]
+}
+
+const ALGORITHMS: Record<Algorithm, string> = {
+  BFS: 'BFS',
+  DFS: 'DFS',
+  A_STAR: 'A*',
+  A_STAR_TRAFFIC: 'A* (traffic-aware)',
+}
+
+/** The choice is kept on the server, because the emergency is started from the phone. */
+function AlgorithmSelect({ state }: { state: StateMessage }) {
+  return (
+    <label className="algorithm">
+      <span className="section-title">Algorithm</span>
+      <select
+        value={state.algorithm}
+        disabled={state.emergency !== null}
+        onChange={(e) => fetch(`/api/algorithm?name=${e.target.value}`, { method: 'POST' })}
+      >
+        {Object.entries(ALGORITHMS).map(([value, label]) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
 }
 
 /** The eCall data and the result of the route search for both ambulances. */
@@ -62,13 +90,20 @@ function EmergencyPanel({ emergency }: { emergency: Emergency }) {
         {emergency.candidates.map((c, index) => (
           <li key={c.ambulanceId} className={c.ambulanceId === emergency.assignedAmbulanceId ? 'chosen' : ''}>
             <span>Ambulance {index + 1}</span>
-            <span className="muted">{c.pathLength === null ? 'no route' : `${c.pathLength} cells`}</span>
-            <span className="muted mono">{c.visited} visited{c.ambulanceId === emergency.assignedAmbulanceId ? ' · dispatched' : ''}</span>
+            <span className="muted">{c.ambulanceId === emergency.assignedAmbulanceId ? 'Dispatched' : ''}</span>
+            <span className="muted mono">
+              {c.pathLength === null ? 'no route' : `${c.pathLength} ${c.pathLength === 1 ? 'cell' : 'cells'}`}
+              {c.cost !== null && c.cost !== c.pathLength && ` · cost ${c.cost}`}
+              {` · ${c.visited} visited · ${c.timeMs.toFixed(2)} ms`}
+            </span>
           </li>
         ))}
       </ul>
       {emergency.status === 'NO_ROUTE' && <p className="error-text">{emergency.error ?? 'No route to the car'}</p>}
-      {emergency.status === 'ARRIVED' && <p className="muted">Ambulance has arrived.</p>}
+      {emergency.reroutes > 0 && <p className="muted">Route changed because of traffic: {emergency.reroutes}×</p>}
+      {emergency.driveSeconds !== null && (
+        <p className="muted">Ambulance has arrived after {emergency.driveSeconds.toFixed(1)} s of driving.</p>
+      )}
     </section>
   )
 }

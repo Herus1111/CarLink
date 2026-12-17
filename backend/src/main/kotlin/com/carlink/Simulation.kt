@@ -51,15 +51,30 @@ class Ambulance(id: String, start: Position) : Vehicle(id, start) {
 }
 
 /** One emergency, from "Simulate emergency" until "Reset". */
-private class Emergency(val id: Int, val ecall: ECall) {
+private class Emergency(val id: Int, val ecall: ECall, val algorithm: Algorithm) {
     var status = EmergencyStatus.DISPATCHING
     var candidates: List<CandidateDto> = emptyList()
     var assigned: Ambulance? = null
     var error: String? = null
+
+    var dispatchedAt = 0L // System.nanoTime()
+    var driveSeconds: Double? = null
+    var reroutes = 0
+    var lastRouteChangeTick = 0L
+    var lastTraffic: Map<Lane, Int> = emptyMap()
 }
 
 /** What the dispatcher needs to search the routes, copied while the simulation is locked. */
-data class DispatchJob(val emergencyId: Int, val goal: Position, val ambulanceStarts: Map<String, Position>)
+data class DispatchJob(
+    val emergencyId: Int,
+    val algorithm: Algorithm,
+    val goal: Position,
+    val searches: Map<String, Search>, // one per ambulance
+)
+
+data class Search(val start: Position, val penalties: Map<Lane, Int>)
+
+data class RerouteJob(val emergencyId: Int, val start: Position, val goal: Position, val penalties: Map<Lane, Int>)
 
 @Service
 class Simulation(private val map: CityMap) {
@@ -73,6 +88,11 @@ class Simulation(private val map: CityMap) {
 
         /** After this many blocked ticks (2 s) a randomly driving vehicle gives way. */
         const val PATIENCE_TICKS = 10
+
+        // A new route is only taken if it is clearly better, so the ambulance does not switch back and forth
+        const val MIN_SAVING = 4
+        const val MIN_SAVING_PART = 0.2
+        const val MIN_TICKS_BETWEEN_REROUTES = 15 // 3 s
 
         const val PASSENGERS = 2
         const val START_FUEL_PERCENT = 72.0
@@ -91,6 +111,7 @@ class Simulation(private val map: CityMap) {
     private var tick = 0L
     private var emergency: Emergency? = null
     private var lastEmergencyId = 0
+    private var algorithm = Algorithm.A_STAR
 
     // Car telemetry. The speed slowly follows a target that changes from time to time.
     private var speedKmh = 0.0
@@ -136,17 +157,31 @@ class Simulation(private val map: CityMap) {
             passengers = PASSENGERS,
         )
         lastEmergencyId++
-        emergency = Emergency(id = lastEmergencyId, ecall = eCall)
+        emergency = Emergency(id = lastEmergencyId, ecall = eCall, algorithm = algorithm)
         speedKmh = 0.0
 
         return DispatchJob(
             emergencyId = lastEmergencyId,
+            algorithm = algorithm,
             goal = car.position,
-            ambulanceStarts = ambulances.associate { it.id to it.position },
+            searches = ambulances.associate { it.id to Search(it.position, penaltiesFor(it, algorithm)) },
         )
     }
 
-    /** Takes the found routes and sends the ambulance with the shorter one. */
+    @Synchronized
+    fun selectAlgorithm(selected: Algorithm) {
+        algorithm = selected
+    }
+
+    /** Only the traffic-aware search looks at other vehicles. The car is the goal, not an obstacle. */
+    private fun penaltiesFor(ambulance: Ambulance, algorithm: Algorithm): Map<Lane, Int> =
+        if (algorithm == Algorithm.A_STAR_TRAFFIC) {
+            trafficPenalties(map, ambulances.filter { it !== ambulance })
+        } else {
+            emptyMap()
+        }
+
+    /** Takes the found routes and sends the ambulance with the cheaper one. */
     @Synchronized
     fun dispatch(emergencyId: Int, routes: Map<String, PathResponse>) {
         val current = emergency
@@ -156,13 +191,15 @@ class Simulation(private val map: CityMap) {
         current.candidates = ambulances.map { ambulance ->
             val result = routes.getValue(ambulance.id)
             // A path of N cells is N - 1 steps long
-            CandidateDto(ambulance.id, result.path?.let { it.size - 1 }, result.visited)
+            val length = result.path?.let { it.size - 1 }
+            CandidateDto(ambulance.id, length, result.cost ?: length, result.visited, result.timeMs)
         }
 
         // Ambulances without a route are skipped. minByOrNull gives null if no one is left.
         val best = ambulances
             .filter { routes.getValue(it.id).path != null }
-            .minByOrNull { routes.getValue(it.id).path!!.size }
+            // For BFS, DFS and A* the cost is the path length, for traffic-aware it includes the traffic
+            .minByOrNull { routes.getValue(it.id).let { r -> r.cost ?: r.path!!.size } }
 
         if (best == null) {
             current.status = EmergencyStatus.NO_ROUTE
@@ -176,7 +213,54 @@ class Simulation(private val map: CityMap) {
         best.route.addAll(routes.getValue(best.id).path!!.drop(1)) // the first cell is where it already is
         best.cooldown = 0
         best.waiting = 0
+        current.dispatchedAt = System.nanoTime()
+        current.lastRouteChangeTick = tick - MIN_TICKS_BETWEEN_REROUTES // may reroute right away
+        current.lastTraffic = penaltiesFor(best, current.algorithm)
         if (best.route.size <= 1) arrive(best)
+    }
+
+    /** Null if there is nothing to do: no traffic-aware drive, rerouted just now, or same traffic. */
+    @Synchronized
+    fun rerouteJob(): RerouteJob? {
+        val current = emergency ?: return null
+        if (current.algorithm != Algorithm.A_STAR_TRAFFIC || current.status != EmergencyStatus.EN_ROUTE) return null
+        if (tick - current.lastRouteChangeTick < MIN_TICKS_BETWEEN_REROUTES) return null
+
+        val ambulance = current.assigned ?: return null
+        val traffic = penaltiesFor(ambulance, current.algorithm)
+        // A blocked ambulance is checked again even if nothing else changed
+        if (traffic == current.lastTraffic && ambulance.waiting == 0) return null
+        current.lastTraffic = traffic
+
+        return RerouteJob(current.id, ambulance.position, car.position, withUTurnPenalty(ambulance, traffic))
+    }
+
+    @Synchronized
+    fun applyReroute(job: RerouteJob, response: PathResponse): Boolean {
+        val current = emergency ?: return false
+        val ambulance = current.assigned ?: return false
+        // Outdated: after a reset, or the ambulance has moved on while we were searching
+        if (current.id != job.emergencyId || current.status != EmergencyStatus.EN_ROUTE) return false
+        if (ambulance.position != job.start) return false
+
+        val path = response.path ?: return false
+        val newCost = response.cost ?: return false
+        val oldCost = routeCost(job.start, ambulance.route, job.penalties)
+        val saving = oldCost - newCost
+        if (saving < MIN_SAVING || saving < oldCost * MIN_SAVING_PART) return false
+
+        ambulance.route.clear()
+        ambulance.route.addAll(path.drop(1))
+        current.reroutes++
+        current.lastRouteChangeTick = tick
+        return true
+    }
+
+    private fun withUTurnPenalty(ambulance: Ambulance, traffic: Map<Lane, Int>): Map<Lane, Int> {
+        val heading = ambulance.heading ?: return traffic
+        val behind = Position(ambulance.position.x - heading.x, ambulance.position.y - heading.y)
+        val lane = Lane(behind, Position(-heading.x, -heading.y))
+        return traffic + (lane to (traffic[lane] ?: 0) + U_TURN_PENALTY)
     }
 
     @Synchronized
@@ -202,6 +286,7 @@ class Simulation(private val map: CityMap) {
     @Synchronized
     fun snapshot(): StateMessage =
         StateMessage(
+            algorithm = algorithm,
             car = VehicleDto(
                 id = car.id,
                 x = car.position.x,
@@ -318,7 +403,11 @@ class Simulation(private val map: CityMap) {
 
     private fun arrive(ambulance: Ambulance) {
         ambulance.status = AmbulanceStatus.ARRIVED
-        emergency?.status = EmergencyStatus.ARRIVED
+        ambulance.route.clear() // nothing left to drive or to highlight
+        emergency?.let {
+            it.status = EmergencyStatus.ARRIVED
+            it.driveSeconds = (System.nanoTime() - it.dispatchedAt) / 1_000_000_000.0
+        }
     }
 
     private fun Ambulance.toDto() = AmbulanceDto(
@@ -336,10 +425,12 @@ class Simulation(private val map: CityMap) {
     private fun Emergency.toDto() = EmergencyDto(
         status = status,
         ecall = ecall,
-        algorithm = "A*",
+        algorithm = algorithm.label,
         candidates = candidates,
         assignedAmbulanceId = assigned?.id,
         route = assigned?.route?.toList() ?: emptyList(),
+        reroutes = reroutes,
+        driveSeconds = driveSeconds,
         error = error,
     )
 }

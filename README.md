@@ -30,13 +30,28 @@ Stop with `Ctrl+C`, or `docker compose down` if it runs in the background (`-d`)
 ## Try the scenario
 
 1. Open `/dispatch` on the computer and `/cockpit` on the phone
-2. Press "Simulate emergency" on the phone: the car stops, the eCall appears on the dispatch page, the ambulance with the shorter A* route drives there with blue lights
-3. "Reset" puts everything back
+2. Choose an algorithm on the dispatch page: BFS, DFS, A* or A* (traffic-aware)
+3. Press "Simulate emergency" on the phone: the car stops, the eCall appears on the dispatch page, the ambulance with the better route drives there with blue lights
+4. "Reset" puts everything back
+
+BFS, DFS and A* ignore other vehicles. The traffic-aware search makes busy lanes more expensive and
+may change the route on the way. DFS often sends an ambulance a long way round: that is intended.
+
+## Tests
+
+Both run inside Docker:
+
+```
+docker build --target test ./pathfinding     # path search (pytest)
+docker build --target backend-test .         # simulation and traffic (JUnit)
+```
+
+Add `--progress=plain --no-cache-filter=test` (or `=backend-test`) to see the output again.
 
 ## Project structure
 
 - `backend/` — Kotlin, Spring Boot, Gradle. City map, simulation, WebSocket at `/ws`
-- `pathfinding/` — Python, FastAPI. A* as plain functions in `algorithms.py`, HTTP wrapper in `main.py`. Called by the backend, not exposed to the host
+- `pathfinding/` — Python, FastAPI. BFS, DFS and A* as plain functions in `algorithms.py`, HTTP wrapper in `main.py`. Called by the backend, not exposed to the host
 - `frontend/` — React, TypeScript, Vite. Built into the backend jar as static files
 - `Dockerfile` — multi-stage build: Node builds the frontend, Gradle + JDK 21 builds the jar, a JRE 21 image runs it
 - `docker-compose.yml` — starts everything with one command
@@ -45,5 +60,5 @@ Stop with `Ctrl+C`, or `docker compose down` if it runs in the background (`-d`)
 
 1. Map, car and 2 patrolling ambulances — done
 2. Cockpit, emergency, eCall, dispatch with A* route and blue lights — done
-3. BFS and DFS, algorithm dropdown, metrics, unit tests
+3. BFS and DFS, algorithm dropdown, metrics, unit tests — done
 4. Roadblocks and rerouting

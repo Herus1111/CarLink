@@ -337,3 +337,32 @@ a {
   color: var(--emergency);
   margin-top: 12px;
 }
+
+/* Dispatch: algorithm dropdown */
+.algorithm {
+  display: block;
+  margin-bottom: 32px;
+}
+
+.algorithm .section-title {
+  display: block;
+}
+
+.algorithm select {
+  width: 100%;
+  padding: 10px 8px;
+  font: inherit;
+  font-size: 15px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.algorithm select:focus-visible {
+  outline: 1px solid var(--accent);
+}
+
+.algorithm select:disabled {
+  opacity: 0.5;
+}
