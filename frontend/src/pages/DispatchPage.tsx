@@ -1,21 +1,27 @@
 import { useEffect, useState } from 'react'
 import CityCanvas from '../components/CityCanvas'
+import ThemeSelect from '../components/ThemeSelect'
+import { useTheme } from '../theme'
 import { useLiveState } from '../useLiveState'
 import type { Algorithm, Ambulance, Emergency, StateMessage, Vehicle } from '../types'
 
 export default function DispatchPage() {
   const { map, state, connected } = useLiveState()
+  const [theme, setTheme] = useTheme()
 
   return (
     <div className="dispatch">
       <header className="topbar">
         <span className="brand">CarLink Dispatch</span>
-        <ConnectionStatus connected={connected} />
+        <div className="topbar-right">
+          <ThemeSelect theme={theme} onChange={setTheme} />
+          <ConnectionStatus connected={connected} />
+        </div>
       </header>
 
       <main className="dispatch-body">
         <section className="map-panel">
-          {map ? <CityCanvas map={map} state={state} /> : <p className="muted">Waiting for the city map…</p>}
+          {map ? <CityCanvas map={map} state={state} theme={theme} /> : <p className="muted">Waiting for the city map…</p>}
         </section>
 
         <aside className="side-panel">

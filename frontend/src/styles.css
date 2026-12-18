@@ -1,4 +1,6 @@
 :root {
+  /* Dark theme, also used if nothing else is chosen */
+  color-scheme: dark;
   --bg: #070b14;
   --surface: #0c1322;
   --line: #1c2740;
@@ -6,12 +8,66 @@
   --muted: #8a96ad;
   --accent: #3d8bff;
   --emergency: #e5484d;
+  --alert-bg: #120a10;
+
+  /* City map (read by CityCanvas.tsx) */
+  --map-road: #070b14;
+  --map-building: #111a2e;
+  --map-edge: #24324f;
+  --map-lane: rgba(255, 255, 255, 0.07);
+  --map-outline: #ffffff;
+  --map-traffic: #5d6a85;
+  --map-ambulance: #ffffff;
+  --map-ambulance-label: #070b14;
+  --map-beacon: #3d8bff;
 
   font-family: 'Outfit Variable', 'Segoe UI', system-ui, sans-serif;
   font-weight: 300;
   color: var(--text);
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --line: #d5dae3;
+  --text: #10182b;
+  --muted: #5d6880;
+  --accent: #1f66e0;
+  --emergency: #cc2f35;
+  --alert-bg: #fbeeee;
+
+  --map-road: #ffffff;
+  --map-building: #e3e7ee;
+  --map-edge: #c3cbd9;
+  --map-lane: rgba(16, 24, 43, 0.14);
+  --map-outline: #10182b;
+  --map-traffic: #9aa5ba;
+  --map-ambulance: #10182b;
+  --map-ambulance-label: #ffffff;
+  --map-beacon: #1f66e0;
+}
+
+/* Warm instrument lighting, as in classic car dashboards */
+:root[data-theme='amber'] {
+  --bg: #0d0b08;
+  --surface: #16120c;
+  --line: #33291a;
+  --text: #f4ecdf;
+  --muted: #9d8f76;
+  --accent: #f0a030;
+  --alert-bg: #170b08;
+
+  --map-road: #0d0b08;
+  --map-building: #1c1710;
+  --map-edge: #3b2f1d;
+  --map-lane: rgba(244, 236, 223, 0.08);
+  --map-outline: #f4ecdf;
+  --map-traffic: #6f6450;
+  --map-ambulance: #f4ecdf;
+  --map-ambulance-label: #0d0b08;
 }
 
 * {
@@ -175,7 +231,7 @@ a {
 }
 
 .cockpit-body {
-  padding: 40px 20px;
+  padding: 12px 20px 20px;
 }
 
 .label {
@@ -184,11 +240,6 @@ a {
   text-transform: uppercase;
   color: var(--muted);
   margin-bottom: 8px;
-}
-
-.big-value {
-  font-size: 48px;
-  font-weight: 200;
 }
 
 @media (max-width: 800px) {
@@ -216,46 +267,14 @@ a {
 }
 
 .cockpit.alert {
-  background: #120a10;
+  background: var(--alert-bg);
 }
 
 .cockpit-body {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 36px;
-}
-
-.speed-value {
-  font-size: 96px;
-  font-weight: 200;
-  line-height: 1;
-}
-
-.unit {
-  font-size: 18px;
-  margin-left: 10px;
-  color: var(--muted);
-}
-
-.gauges {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  margin: 0;
-  border-top: 1px solid var(--line);
-}
-
-.gauges div {
-  padding: 16px 0 0;
-}
-
-.gauges dt {
-  margin-bottom: 6px;
-}
-
-.gauges dd {
-  margin: 0;
-  font-size: 22px;
+  gap: 20px;
 }
 
 .help {
@@ -292,6 +311,7 @@ a {
 }
 
 .btn.danger {
+  color: #ffffff;
   border-color: var(--emergency);
   background: var(--emergency);
 }
@@ -394,4 +414,173 @@ a {
 .hint {
   font-size: 13px;
   margin-bottom: 32px;
+}
+
+/* Theme switch in the top bar */
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+}
+
+.theme-select {
+  display: inline-flex;
+  gap: 16px;
+}
+
+.theme-select button {
+  padding: 4px 0;
+  font: inherit;
+  font-size: 13px;
+  color: var(--muted);
+  background: none;
+  border: none;
+  border-bottom: 1px solid transparent;
+  cursor: pointer;
+}
+
+.theme-select button[aria-pressed='true'] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+/* Cockpit: instrument cluster (phone first) */
+.cockpit-theme {
+  display: flex;
+  justify-content: flex-end;
+  padding: 12px 20px 0;
+}
+
+.cluster {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-areas:
+    'speed speed'
+    'tacho info';
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  max-width: 900px;
+  margin: 0 auto;
+}
+
+.speedometer {
+  grid-area: speed;
+  width: min(100%, 270px);
+  margin: 0 auto;
+}
+
+.tachometer {
+  grid-area: tacho;
+}
+
+.drive-info {
+  grid-area: info;
+}
+
+.dial {
+  display: block;
+  width: 100%;
+}
+
+.dial-rim {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 2;
+}
+
+.dial-tick {
+  stroke: var(--muted);
+  stroke-width: 1;
+}
+
+.dial text {
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+.dial-number {
+  font-size: 11px;
+  fill: var(--muted);
+}
+
+.dial-value {
+  font-size: 36px;
+  font-weight: 200;
+  fill: var(--text);
+}
+
+.dial-unit {
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  fill: var(--muted);
+}
+
+.dial-needle {
+  stroke: var(--accent);
+  stroke-width: 4;
+  stroke-linecap: round;
+  transform-origin: 100px 100px;
+  transition: transform 0.15s linear;
+}
+
+.gear {
+  display: flex;
+  gap: 16px;
+  font-size: 28px;
+  color: var(--line);
+}
+
+.gear .on {
+  color: var(--text);
+  font-weight: 400;
+}
+
+.telltale {
+  display: inline-block;
+  margin: 8px 0 16px;
+  padding: 2px 10px;
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: var(--line);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+
+.telltale.on {
+  color: var(--emergency);
+  border-color: var(--emergency);
+}
+
+.fuel-label {
+  display: flex;
+  justify-content: space-between;
+}
+
+.fuel-bar {
+  height: 4px;
+  background: var(--line);
+}
+
+.fuel-bar div {
+  height: 100%;
+  background: var(--accent);
+}
+
+.range {
+  margin-top: 8px;
+  font-size: 14px;
+}
+
+@media (min-width: 700px) {
+  .cluster {
+    grid-template-columns: 2fr 3fr 2fr;
+    grid-template-areas: 'tacho speed info';
+    gap: 32px;
+  }
+
+  .speedometer {
+    width: 100%;
+  }
 }

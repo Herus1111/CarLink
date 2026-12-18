@@ -41,6 +41,11 @@ way, the dispatch page says so and searches again when a roadblock changes.
 BFS, DFS and A* ignore other vehicles. The traffic-aware search makes busy lanes more expensive and
 may change the route on the way. DFS often sends an ambulance a long way round: that is intended.
 
+## Themes and cockpit
+
+Both pages offer three themes: Dark, Light and Amber. The choice is kept in the browser.
+The cockpit shows a speedometer, a rev counter, the gear (P/D), an SOS lamp, fuel and range.
+
 ## How driving works
 
 The backend moves all vehicles about 20 times a second and the browser blends between the positions.
@@ -49,6 +54,8 @@ Every number for speed, acceleration, braking and turns is in
 
 - A vehicle drives along curves in the right-hand lane and brakes before turns
 - It keeps a gap to the vehicle in front and reserves an intersection before it enters
+- An ambulance on call goes first: it claims the intersections up to 6 cells ahead, the others wait.
+  A vehicle that is already inside, or too close to stop, drives on
 - Against gridlock: after 3 s of standing a car tries another way, after 6 s it turns around,
   after 12 s a traffic car is moved to a free road
 

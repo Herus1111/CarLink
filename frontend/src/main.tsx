@@ -5,6 +5,9 @@ import '@fontsource-variable/outfit'
 import './styles.css'
 import DispatchPage from './pages/DispatchPage'
 import CockpitPage from './pages/CockpitPage'
+import { applyTheme } from './theme'
+
+applyTheme()
 
 function HomePage() {
   return (

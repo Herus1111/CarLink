@@ -1,4 +1,7 @@
 import { useState } from 'react'
+import Dial from '../components/Dial'
+import ThemeSelect from '../components/ThemeSelect'
+import { useTheme } from '../theme'
 import { useLiveState } from '../useLiveState'
 import { ConnectionStatus } from './DispatchPage'
 import type { EmergencyStatus } from '../types'
@@ -17,6 +20,7 @@ async function post(path: string) {
 export default function CockpitPage() {
   const { state, connected } = useLiveState()
   const [busy, setBusy] = useState(false)
+  const [theme, setTheme] = useTheme()
 
   const emergency = state?.emergency ?? null
   const telemetry = state?.telemetry
@@ -38,29 +42,36 @@ export default function CockpitPage() {
         <ConnectionStatus connected={connected} />
       </header>
 
-      <main className="cockpit-body">
-        <section className="speed">
-          <p className="label">Speed</p>
-          <p className="speed-value mono">
-            {telemetry?.speedKmh ?? '–'}
-            <span className="unit">km/h</span>
-          </p>
-        </section>
+      <div className="cockpit-theme">
+        <ThemeSelect theme={theme} onChange={setTheme} />
+      </div>
 
-        <dl className="gauges">
-          <div>
-            <dt className="label">RPM</dt>
-            <dd className="mono">{telemetry?.rpm ?? '–'}</dd>
+      <main className="cockpit-body">
+        <section className="cluster">
+          <div className="speedometer">
+            <Dial value={telemetry?.speedKmh} max={120} step={20} unit="km/h" />
           </div>
-          <div>
-            <dt className="label">Fuel</dt>
-            <dd className="mono">{telemetry ? `${telemetry.fuelPercent.toFixed(1)} %` : '–'}</dd>
+          <div className="tachometer">
+            <Dial value={telemetry?.rpm} max={6000} step={1000} scaleDivisor={1000} unit="rpm" />
           </div>
-          <div>
-            <dt className="label">Range</dt>
-            <dd className="mono">{telemetry ? `${telemetry.rangeKm} km` : '–'}</dd>
+
+          <div className="drive-info">
+            {/* The car only drives or stands after a crash, so there are just two gears */}
+            <p className="gear">
+              <span className={emergency ? 'on' : ''}>P</span>
+              <span className={emergency ? '' : 'on'}>D</span>
+            </p>
+            <p className={emergency ? 'telltale on' : 'telltale'}>SOS</p>
+
+            <p className="label fuel-label">
+              Fuel <span className="mono">{telemetry ? `${telemetry.fuelPercent.toFixed(1)} %` : '–'}</span>
+            </p>
+            <div className="fuel-bar">
+              <div style={{ width: `${telemetry?.fuelPercent ?? 0}%` }} />
+            </div>
+            <p className="range muted mono">Range {telemetry?.rangeKm ?? '–'} km</p>
           </div>
-        </dl>
+        </section>
 
         {emergency && (
           <section className="help">
