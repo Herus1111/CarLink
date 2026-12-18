@@ -10,7 +10,6 @@ import org.springframework.web.bind.annotation.RestController
 @RestController
 @RequestMapping("/api")
 class EmergencyController(
-    private val map: CityMap,
     private val simulation: Simulation,
     private val pathfinding: PathfindingClient,
     private val handler: LiveUpdatesHandler,
@@ -22,11 +21,15 @@ class EmergencyController(
         val job = simulation.startEmergency() ?: return // already running
         // Show the eCall on the dispatch page right away, the routes follow in a moment
         handler.broadcast(simulation.snapshot())
+        dispatch(job)
+    }
 
+    /** Also used to try again after "no route". */
+    fun dispatch(job: DispatchJob) {
         try {
             // One search per ambulance, from the ambulance to the car, by road
             val routes = job.searches.mapValues { (_, search) ->
-                pathfinding.findPath(job.algorithm, map.rows, search.start, job.goal, search.penalties)
+                pathfinding.findPath(job.algorithm, job.rows, search.start, job.goal, search.penalties)
             }
             simulation.dispatch(job.emergencyId, routes)
         } catch (e: Exception) {
@@ -46,6 +49,11 @@ class EmergencyController(
     fun setTraffic(@RequestParam count: Int) {
         simulation.setTrafficCount(count)
         handler.broadcast(simulation.snapshot())
+    }
+
+    @PostMapping("/roadblock")
+    fun toggleRoadblock(@RequestParam x: Int, @RequestParam y: Int) {
+        if (simulation.toggleRoadblock(Position(x, y))) handler.broadcast(simulation.snapshot())
     }
 
     @PostMapping("/reset")

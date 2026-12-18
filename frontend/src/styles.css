@@ -386,3 +386,12 @@ a {
   width: 100%;
   accent-color: var(--accent);
 }
+
+.city-canvas {
+  cursor: pointer;
+}
+
+.hint {
+  font-size: 13px;
+  margin-bottom: 32px;
+}

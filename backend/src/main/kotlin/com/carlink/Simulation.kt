@@ -23,6 +23,8 @@ private class Emergency(val id: Int, val ecall: ECall, val algorithm: Algorithm)
     var reroutes = 0
     var lastRouteChangeAt = 0.0 // simulation seconds
     var lastTraffic: Map<Lane, Int> = emptyMap()
+    var routeBlocked = false // a roadblock is on the route, a new one is needed
+    var retry = false // no route was found, but the roadblocks have changed since
 }
 
 /** What the dispatcher needs to search the routes, copied while the simulation is locked. */
@@ -31,14 +33,25 @@ data class DispatchJob(
     val algorithm: Algorithm,
     val goal: Position,
     val searches: Map<String, Search>, // one per ambulance
+    val rows: List<String>, // the map with the roadblocks of this moment
 )
 
 data class Search(val start: Position, val penalties: Map<Lane, Int>)
 
-data class RerouteJob(val emergencyId: Int, val start: Position, val goal: Position, val penalties: Map<Lane, Int>)
+data class RerouteJob(
+    val emergencyId: Int,
+    val start: Position,
+    val goal: Position,
+    val penalties: Map<Lane, Int>,
+    val algorithm: Algorithm = Algorithm.A_STAR_TRAFFIC,
+    val rows: List<String> = emptyList(),
+)
 
 @Service
 class Simulation(private val map: CityMap) {
+
+    /** A test can set a generator with a seed, to get the same "random" drive again. */
+    var random: Random = Random
 
     companion object {
         /** After this many seconds of standing a randomly driving vehicle tries another way. */
@@ -99,6 +112,7 @@ class Simulation(private val map: CityMap) {
 
     private fun placeAtStart() {
         road.clear()
+        map.clearRoadblocks()
         car.place(Position(10, 6), Position(1, 0))
         ambulances[0].place(Position(1, 14), Position(-1, 0))
         ambulances[1].place(Position(22, 1), Position(1, 0))
@@ -119,6 +133,42 @@ class Simulation(private val map: CityMap) {
         fillTraffic()
     }
 
+    /**
+     * Puts a roadblock on a road cell or takes it away. False if that is not possible:
+     * no road there, or the car or an ambulance is standing on it.
+     */
+    @Synchronized
+    fun toggleRoadblock(cell: Position): Boolean {
+        if (!map.isAsphalt(cell)) return false
+        val adding = map.isRoad(cell)
+        if (adding && (listOf(car) + ambulances).any { it.position == cell }) return false
+
+        map.toggleRoadblock(cell)
+        if (adding) {
+            for (vehicle in traffic.filter { it.position == cell }) {
+                road.releaseAll(vehicle)
+                placeSomewhere(vehicle)
+            }
+            vehicles.forEach { cutBeforeRoadblock(it) }
+        }
+        emergency?.let { if (it.status == EmergencyStatus.NO_ROUTE) it.retry = true }
+        return true
+    }
+
+    /**
+     * Forgets everything from the first blocked cell on. The next cell (path[1]) stays, because
+     * the vehicle is already on its way there: drive() turns it around if that one is blocked.
+     */
+    private fun cutBeforeRoadblock(vehicle: Vehicle) {
+        if (vehicle.path.drop(1).all { map.isRoad(it) }) return
+        if (isResponding(vehicle)) emergency?.routeBlocked = true
+
+        val firstBlocked = vehicle.path.indices.first { it > 0 && !map.isRoad(vehicle.path[it]) }
+        val keep = max(firstBlocked, 2)
+        while (vehicle.path.size > keep) vehicle.path.removeLast()
+        road.releaseAhead(vehicle)
+    }
+
     private fun fillTraffic() {
         while (traffic.size < trafficCount) {
             val car = TrafficCar("traffic-${++lastTrafficId}")
@@ -131,11 +181,12 @@ class Simulation(private val map: CityMap) {
     private fun placeSomewhere(vehicle: Vehicle): Boolean {
         val others = vehicles.filter { it !== vehicle }
         fun freeCells(distance: Int) = roadCells.filter { cell ->
-            !map.isIntersection(cell) && others.none { manhattan(it.position, cell) < distance }
+            map.isRoad(cell) && !map.isIntersection(cell) && others.none { manhattan(it.position, cell) < distance }
         }
 
-        val cell = freeCells(3).ifEmpty { freeCells(1) }.randomOrNull(Random) ?: return false
-        val direction = map.roadNeighbors(cell).random(Random) - cell
+        val cell = freeCells(3).ifEmpty { freeCells(1) }.randomOrNull(random) ?: return false
+        val neighbor = map.roadNeighbors(cell).randomOrNull(random) ?: return false
+        val direction = neighbor - cell
         vehicle.place(cell, direction)
         extendPath(vehicle)
         vehicle.s = vehicle.curve.length / 2
@@ -168,6 +219,8 @@ class Simulation(private val map: CityMap) {
 
     private fun drive(vehicle: Vehicle, dt: Double) {
         val responding = isResponding(vehicle)
+        // A roadblock right in front: the only way is back
+        if (!vehicle.crashed && vehicle.path.size > 1 && !map.isRoad(vehicle.path[1])) turnAround(vehicle)
         if (!responding && !vehicle.crashed) extendPath(vehicle)
 
         val limit = road.limitFor(vehicle, vehicles, goal = if (responding) car else null)
@@ -209,14 +262,14 @@ class Simulation(private val map: CityMap) {
             val before = if (vehicle.path.size > 1) vehicle.path[vehicle.path.size - 2] else last - vehicle.direction
 
             if (vehicle is TrafficCar) {
-                val route = RoadRouter.route(map, last, before, roadCells.random(Random))
+                val route = RoadRouter.route(map, last, before, roadCells.random(random))
                 if (!route.isNullOrEmpty()) {
                     vehicle.path.addAll(route)
                     continue
                 }
             }
             val neighbors = map.roadNeighbors(last)
-            val next = neighbors.filter { it != before }.ifEmpty { neighbors }.randomOrNull(Random) ?: break
+            val next = neighbors.filter { it != before }.ifEmpty { neighbors }.randomOrNull(random) ?: break
             vehicle.path.add(next)
         }
         if (hadNoNextCell) vehicle.shapeCurve()
@@ -260,7 +313,8 @@ class Simulation(private val map: CityMap) {
         vehicle.direction = back
         vehicle.curve = curve
         vehicle.s = 0.0
-        extendPath(vehicle)
+        // The responding ambulance gets the rest from the path search, not at random
+        if (!isResponding(vehicle)) extendPath(vehicle)
     }
 
     /**
@@ -287,15 +341,31 @@ class Simulation(private val map: CityMap) {
             emergencyId = lastEmergencyId,
             algorithm = algorithm,
             goal = car.position,
-            searches = ambulances.associate { it.id to Search(searchStart(it), penaltiesFor(it, algorithm)) },
+            searches = searches(algorithm),
+            rows = map.currentRows(),
         )
+    }
+
+    private fun searches(algorithm: Algorithm) =
+        ambulances.associate { it.id to Search(searchStart(it), penaltiesFor(it, algorithm)) }
+
+    /** After "no route": searches again once the roadblocks have changed. */
+    @Synchronized
+    fun retryJob(): DispatchJob? {
+        val current = emergency ?: return null
+        if (!current.retry || current.status != EmergencyStatus.NO_ROUTE || current.assigned != null) return null
+        current.retry = false
+        current.status = EmergencyStatus.DISPATCHING
+        current.error = null
+        return DispatchJob(current.id, current.algorithm, car.position, searches(current.algorithm), map.currentRows())
     }
 
     /**
      * A route starts at the next cell: the ambulance is already on the curve that leads there,
      * so that step cannot be changed any more.
      */
-    private fun searchStart(ambulance: Ambulance) = ambulance.path.getOrElse(1) { ambulance.position }
+    private fun searchStart(ambulance: Ambulance) =
+        ambulance.path.getOrNull(1)?.takeIf { map.isRoad(it) } ?: ambulance.position
 
     @Synchronized
     fun selectAlgorithm(selected: Algorithm) {
@@ -350,27 +420,47 @@ class Simulation(private val map: CityMap) {
     private fun follow(ambulance: Ambulance, route: List<Position>) {
         road.releaseAhead(ambulance)
         val here = ambulance.position
-        val hadNextCell = ambulance.path.size > 1
+        val oldNext = ambulance.path.getOrNull(1)
         ambulance.path.clear()
         ambulance.path.add(here)
         ambulance.path.addAll(if (route.first() == here) route.drop(1) else route)
-        if (!hadNextCell) ambulance.shapeCurve()
+        if (ambulance.path.getOrNull(1) != oldNext) ambulance.shapeCurve()
+        // The map may have changed while the search was running
+        emergency?.routeBlocked = false
+        cutBeforeRoadblock(ambulance)
     }
 
-    /** Null if there is nothing to do: no traffic-aware drive, rerouted just now, or same traffic. */
+    /**
+     * Null if there is nothing to do. A blocked route is searched again with every algorithm,
+     * a slow one only by the traffic-aware search.
+     */
     @Synchronized
     fun rerouteJob(): RerouteJob? {
         val current = emergency ?: return null
+        val ambulance = current.assigned ?: return null
+        // With "no route" it is only worth asking again after the roadblocks have changed
+        val blocked = current.routeBlocked && (current.status == EmergencyStatus.EN_ROUTE || current.retry)
+        if (current.status == EmergencyStatus.NO_ROUTE && !blocked) return null
+        if (blocked) {
+            // The ambulance first has to turn around (see drive)
+            if (ambulance.path.size > 1 && !map.isRoad(ambulance.path[1])) return null
+            current.retry = false
+            val penalties = penaltiesFor(ambulance, current.algorithm)
+            return RerouteJob(
+                current.id, searchStart(ambulance), car.position, penalties, current.algorithm, map.currentRows(),
+            )
+        }
+
         if (current.algorithm != Algorithm.A_STAR_TRAFFIC || current.status != EmergencyStatus.EN_ROUTE) return null
         if (time - current.lastRouteChangeAt < SECONDS_BETWEEN_REROUTES) return null
 
-        val ambulance = current.assigned ?: return null
         val traffic = penaltiesFor(ambulance, current.algorithm)
         // A blocked ambulance is checked again even if nothing else changed
         if (traffic == current.lastTraffic && ambulance.waiting == 0.0) return null
         current.lastTraffic = traffic
 
-        return RerouteJob(current.id, searchStart(ambulance), car.position, withUTurnPenalty(ambulance, traffic))
+        val penalties = withUTurnPenalty(ambulance, traffic)
+        return RerouteJob(current.id, searchStart(ambulance), car.position, penalties, rows = map.currentRows())
     }
 
     @Synchronized
@@ -378,14 +468,24 @@ class Simulation(private val map: CityMap) {
         val current = emergency ?: return false
         val ambulance = current.assigned ?: return false
         // Outdated: after a reset, or the ambulance has moved on while we were searching
-        if (current.id != job.emergencyId || current.status != EmergencyStatus.EN_ROUTE) return false
+        if (current.id != job.emergencyId || ambulance.status != AmbulanceStatus.RESPONDING) return false
+        // The ambulance has moved on: a blocked route is simply searched again in a moment
         if (searchStart(ambulance) != job.start) return false
 
-        val path = response.path ?: return false
-        val newCost = response.cost ?: return false
-        val oldCost = routeCost(job.start, ambulance.path.drop(2), job.penalties)
-        val saving = oldCost - newCost
-        if (saving < MIN_SAVING || saving < oldCost * MIN_SAVING_PART) return false
+        val path = response.path
+        if (current.routeBlocked) {
+            if (path == null) {
+                current.status = EmergencyStatus.NO_ROUTE // the ambulance waits before the roadblock
+                return false
+            }
+            current.status = EmergencyStatus.EN_ROUTE
+        } else {
+            // Only because of traffic: the new route has to be clearly better
+            val newCost = response.cost ?: return false
+            val oldCost = routeCost(job.start, ambulance.path.drop(2), job.penalties)
+            val saving = oldCost - newCost
+            if (path == null || saving < MIN_SAVING || saving < oldCost * MIN_SAVING_PART) return false
+        }
 
         follow(ambulance, path)
         current.reroutes++
@@ -435,6 +535,7 @@ class Simulation(private val map: CityMap) {
             ambulances = ambulances.map { it.toAmbulanceDto() },
             traffic = traffic.map { it.toDto() },
             trafficCount = trafficCount,
+            roadblocks = map.roadblocks,
             emergency = emergency?.toDto(),
         )
     }

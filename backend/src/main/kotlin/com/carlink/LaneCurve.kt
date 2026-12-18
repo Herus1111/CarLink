@@ -1,7 +1,9 @@
 package com.carlink
 
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.sin
 
 /** A point on the map in cells. A whole number is the middle of a cell. */
 data class Point(val x: Double, val y: Double) {
@@ -97,9 +99,19 @@ fun laneCurve(cell: Position, from: Position, to: Position): LaneCurve {
     }
 }
 
+// The length of the curve through a cell depends only on the kind of turn
+private val LENGTHS: Map<Turn, Double> =
+    listOf(Position(1, 0), Position(0, -1), Position(0, 1), Position(-1, 0)).associate { to ->
+        turnOf(Position(1, 0), to) to laneCurve(Position(0, 0), Position(1, 0), to).length
+    }
+
+fun laneLength(turn: Turn): Double = LENGTHS.getValue(turn)
+
 /** Turning around in the middle of a cell: from where the vehicle is now into the opposite lane. */
 fun turnAroundCurve(now: Pose, cell: Position, newDirection: Position): LaneCurve {
-    val forward = Point(-newDirection.x.toDouble(), -newDirection.y.toDouble())
+    val forward = Point(-newDirection.x.toDouble(), -newDirection.y.toDouble()) // the old direction
+    // The curve starts exactly the way the vehicle points now, so the angle does not jump
+    val heading = Point(cos(now.angle), sin(now.angle))
     val end = cell.toPoint() + newDirection.toPoint() * 0.5 + laneOffset(newDirection)
-    return LaneCurve(now.point, now.point + forward * 0.25, end + forward * 0.45, end, Turn.BACK)
+    return LaneCurve(now.point, now.point + heading * 0.25, end + forward * 0.45, end, Turn.BACK)
 }

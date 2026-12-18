@@ -98,16 +98,36 @@ class DrivingTest {
 
     @Test
     fun `slows down to the speed of a slower vehicle and never gets too close`() {
-        val follower = vehicle("a", x = 2)
-        val slow = vehicle("b", x = 5, speed = 1.0)
+        // From x = 14 to the corner there is no intersection
+        val follower = vehicle("a", x = 14)
+        val slow = vehicle("b", x = 17, speed = 1.0)
         val both = listOf(follower, slow)
 
-        repeat(200) {
+        repeat(60) {
             move(slow, both)
             move(follower, both)
             assertTrue(slow.pose().point.x - follower.pose().point.x >= DrivingConfig.MIN_GAP - 0.01)
         }
         assertEquals(1.0, follower.speed, 0.2)
+    }
+
+    @Test
+    fun `measures the distance through a tight turn correctly`() {
+        // Drives north, turns right in the intersection (7,1); the standing vehicle is just behind the turn
+        val follower = Vehicle("a", 2.0).apply {
+            place(Position(7, 2), Position(0, -1))
+            path.add(Position(7, 1))
+            path.add(Position(8, 1))
+            path.add(Position(9, 1))
+            shapeCurve()
+        }
+        val standing = vehicle("b", x = 8).apply { s = 0.1 }
+
+        repeat(100) { move(follower, listOf(follower, standing)) }
+
+        val gap = follower.curve.length - follower.s +
+            (if (follower.position == Position(7, 2)) laneLength(Turn.RIGHT) else 0.0) + standing.s
+        assertTrue(gap >= DrivingConfig.MIN_GAP - 0.01, "gap is only $gap")
     }
 
     @Test

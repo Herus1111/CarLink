@@ -73,5 +73,6 @@ data class StateMessage(
     val ambulances: List<AmbulanceDto>,
     val traffic: List<VehicleDto>,
     val trafficCount: Int, // the chosen number
+    val roadblocks: List<Position>,
     val emergency: EmergencyDto?, // null while everything is normal
 )

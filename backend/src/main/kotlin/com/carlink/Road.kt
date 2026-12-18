@@ -45,7 +45,11 @@ class Road(private val map: CityMap) {
 
             if (goal != null && cell == goal.position && k == vehicle.path.lastIndex) {
                 // Right next to the car: behind it in the same lane, or beside it from the other side
-                val carAt = if (goal.direction == direction) goal.s else 0.5
+                val carAt = when (goal.direction) {
+                    direction -> goal.s
+                    Position(-direction.x, -direction.y) -> 1.0 - goal.s // seen from the other side
+                    else -> 0.5
+                }
                 val distance = max(entry + carAt - MIN_GAP, 0.0)
                 atGoal = distance <= room // nothing else stops the ambulance earlier
                 stopAfter(distance)
@@ -65,25 +69,25 @@ class Road(private val map: CityMap) {
             }
             if (leader != null) {
                 stopAfter(entry + leaderAt - MIN_GAP, if (leader.direction == direction) leader.speed else 0.0)
-                break // nothing behind the leader matters
             }
 
-            if (k > 0) {
-                val holder = reserved[cell]
-                val needsReservation = map.isIntersection(cell) || turn == Turn.BACK
-                val blocked = when {
-                    holder === vehicle -> false
-                    holder != null -> true
-                    needsReservation && entry <= reserveAt -> !reserve(vehicle, k, others, goal)
-                    else -> false
-                }
-                if (blocked) {
-                    stopAfter(entry - STOP_MARGIN)
-                    break
-                }
+            // Someone else's cell: wait before it. Both limits count, a leader inside must not hide this one
+            val holder = reserved[cell]
+            val taken = k > 0 && holder != null && holder !== vehicle
+            if (taken) stopAfter(entry - STOP_MARGIN)
+            if (taken || leader != null) break // nothing further away matters
+
+            val needsReservation = map.isIntersection(cell) || turn == Turn.BACK
+            if (k > 0 && holder == null && needsReservation && entry <= reserveAt &&
+                !reserve(vehicle, k, others, goal)
+            ) {
+                stopAfter(entry - STOP_MARGIN)
+                break
             }
 
-            entry += if (k == 0) vehicle.curve.length else 1.0
+            // A right turn is much shorter than a left turn: distances must use the real length
+            entry += if (k == 0) vehicle.curve.length else laneLength(turn)
+            if (k == vehicle.path.lastIndex) stopAfter(entry) // nowhere to go from here
         }
         return Limit(speed, room, atGoal)
     }

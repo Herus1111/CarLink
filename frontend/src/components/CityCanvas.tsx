@@ -58,6 +58,7 @@ export default function CityCanvas({ map, state }: Props) {
       const current = stateRef.current
       const poses = interpolator.current.posesAt(now)
       drawCity(ctx, map)
+      current?.roadblocks.forEach((cell) => drawRoadblock(ctx, cell))
       if (current?.emergency) drawRoute(ctx, current, poses)
 
       for (const other of current?.traffic ?? []) {
@@ -76,7 +77,16 @@ export default function CityCanvas({ map, state }: Props) {
     return () => cancelAnimationFrame(frame)
   }, [map])
 
-  return <canvas ref={canvasRef} className="city-canvas" />
+  /** A click on a road sets or removes a roadblock. The server decides whether that is possible. */
+  function toggleRoadblock(event: React.MouseEvent<HTMLCanvasElement>) {
+    // The canvas is scaled by CSS, so the click is converted with its size on the screen
+    const canvas = event.currentTarget
+    const x = Math.floor((event.nativeEvent.offsetX / canvas.clientWidth) * map.width)
+    const y = Math.floor((event.nativeEvent.offsetY / canvas.clientHeight) * map.height)
+    if (isRoad(map, x, y)) fetch(`/api/roadblock?x=${x}&y=${y}`, { method: 'POST' })
+  }
+
+  return <canvas ref={canvasRef} className="city-canvas" onClick={toggleRoadblock} />
 }
 
 /** Shift from the middle of the road to the right-hand lane (y points down on the screen). */
@@ -142,6 +152,19 @@ function drawCity(ctx: CanvasRenderingContext2D, map: MapMessage) {
 function line(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number) {
   ctx.moveTo(x1, y1)
   ctx.lineTo(x2, y2)
+}
+
+/** A barrier across the whole cell, white so that red stays the colour of the emergency. */
+function drawRoadblock(ctx: CanvasRenderingContext2D, cell: Point) {
+  const left = cell.x * CELL
+  const top = cell.y * CELL
+  ctx.strokeStyle = COLORS.white
+  ctx.lineWidth = 1.5
+  ctx.strokeRect(left + 4, top + 4, CELL - 8, CELL - 8)
+  ctx.beginPath()
+  line(ctx, left + 4, top + CELL - 4, left + CELL - 4, top + 4)
+  line(ctx, left + 4, top + 4, left + CELL - 4, top + CELL - 4)
+  ctx.stroke()
 }
 
 /** The highlighted route: from the ambulance along the remaining cells to the car. */

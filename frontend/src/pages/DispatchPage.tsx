@@ -21,6 +21,7 @@ export default function DispatchPage() {
         <aside className="side-panel">
           {state && <AlgorithmSelect state={state} />}
           {state && <TrafficSlider count={state.trafficCount} />}
+          <p className="hint muted">Click a road on the map to block it. Click again to open it.</p>
           {state?.emergency && <EmergencyPanel emergency={state.emergency} />}
           <h2 className="section-title">Fleet</h2>
           <ul className="fleet">
@@ -127,8 +128,10 @@ function EmergencyPanel({ emergency }: { emergency: Emergency }) {
           </li>
         ))}
       </ul>
-      {emergency.status === 'NO_ROUTE' && <p className="error-text">{emergency.error ?? 'No route to the car'}</p>}
-      {emergency.reroutes > 0 && <p className="muted">Route changed because of traffic: {emergency.reroutes}×</p>}
+      {emergency.status === 'NO_ROUTE' && (
+        <p className="error-text">{emergency.error ?? 'No route to the car. Open a roadblock to try again.'}</p>
+      )}
+      {emergency.reroutes > 0 && <p className="muted">Route recalculated on the way: {emergency.reroutes}×</p>}
       {emergency.driveSeconds !== null && (
         <p className="muted">Ambulance has arrived after {emergency.driveSeconds.toFixed(1)} s of driving.</p>
       )}

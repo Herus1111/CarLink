@@ -71,6 +71,7 @@ export interface StateMessage {
   ambulances: Ambulance[]
   traffic: Vehicle[]
   trafficCount: number
+  roadblocks: { x: number; y: number }[]
   emergency: Emergency | null
 }
 

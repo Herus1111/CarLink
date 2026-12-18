@@ -30,12 +30,27 @@ Stop with `Ctrl+C`, or `docker compose down` if it runs in the background (`-d`)
 ## Try the scenario
 
 1. Open `/dispatch` on the computer and `/cockpit` on the phone
-2. Choose an algorithm on the dispatch page: BFS, DFS, A* or A* (traffic-aware)
-3. Press "Simulate emergency" on the phone: the car stops, the eCall appears on the dispatch page, the ambulance with the better route drives there with blue lights
-4. "Reset" puts everything back
+2. Set the number of other cars with the "Traffic" slider (0 to 50) and click a road to block it
+3. Choose an algorithm on the dispatch page: BFS, DFS, A* or A* (traffic-aware)
+4. Press "Simulate emergency" on the phone: the car stops, the eCall appears on the dispatch page, the ambulance with the better route drives there with blue lights
+5. "Reset" puts everything back and removes the roadblocks
+
+A roadblock on the route makes the ambulance search again with the same algorithm. If there is no
+way, the dispatch page says so and searches again when a roadblock changes.
 
 BFS, DFS and A* ignore other vehicles. The traffic-aware search makes busy lanes more expensive and
 may change the route on the way. DFS often sends an ambulance a long way round: that is intended.
+
+## How driving works
+
+The backend moves all vehicles about 20 times a second and the browser blends between the positions.
+Every number for speed, acceleration, braking and turns is in
+`backend/src/main/kotlin/com/carlink/DrivingConfig.kt`.
+
+- A vehicle drives along curves in the right-hand lane and brakes before turns
+- It keeps a gap to the vehicle in front and reserves an intersection before it enters
+- Against gridlock: after 3 s of standing a car tries another way, after 6 s it turns around,
+  after 12 s a traffic car is moved to a free road
 
 ## Tests
 
@@ -61,4 +76,4 @@ Add `--progress=plain --no-cache-filter=test` (or `=backend-test`) to see the ou
 1. Map, car and 2 patrolling ambulances — done
 2. Cockpit, emergency, eCall, dispatch with A* route and blue lights — done
 3. BFS and DFS, algorithm dropdown, metrics, unit tests — done
-4. Roadblocks and rerouting
+4. Roadblocks and rerouting — done
