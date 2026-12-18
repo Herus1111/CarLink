@@ -223,6 +223,7 @@ class Simulation(private val map: CityMap) {
         if (!vehicle.crashed && vehicle.path.size > 1 && !map.isRoad(vehicle.path[1])) turnAround(vehicle)
         if (!responding && !vehicle.crashed) extendPath(vehicle)
 
+        if (responding) road.givePriority(vehicle, vehicles)
         val limit = road.limitFor(vehicle, vehicles, goal = if (responding) car else null)
         val allowed = if (vehicle.crashed) 0.0 else limit.speed
         // A crashed car must not roll into the next cell, the ambulance is already on its way there
@@ -283,8 +284,8 @@ class Simulation(private val map: CityMap) {
             return
         }
         vehicle.waiting += dt
+        if (isResponding(vehicle)) return // its intersections are handled by givePriority
         if (vehicle.waiting > 1.0) road.releaseAhead(vehicle) // do not sit on an intersection
-        if (isResponding(vehicle)) return
 
         if (vehicle is TrafficCar && vehicle.waiting > RELOCATE_AFTER) {
             road.releaseAll(vehicle)

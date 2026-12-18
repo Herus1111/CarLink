@@ -30,5 +30,8 @@ object DrivingConfig {
     /** A vehicle stops this far before an intersection it may not enter yet. */
     const val STOP_MARGIN = 0.3
 
+    /** An ambulance with blue lights claims the intersections this many cells ahead. */
+    const val PRIORITY_DISTANCE = 6.0
+
     const val KMH_PER_CELL_PER_SECOND = 18.0
 }

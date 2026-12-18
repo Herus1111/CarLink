@@ -156,6 +156,59 @@ class DrivingTest {
         assertTrue(turning.pose().point.x - follower.pose().point.x >= DrivingConfig.MIN_GAP - 0.01)
     }
 
+    /** Comes from below, turns into the top road in the intersection (7,1). */
+    private fun crossing(y: Int): Vehicle = Vehicle("crossing", 2.0).apply {
+        place(Position(7, y), Position(0, -1))
+        for (next in y - 1 downTo 1) path.add(Position(7, next))
+        path.add(Position(8, 1))
+        shapeCurve()
+    }
+
+    @Test
+    fun `an ambulance on call takes the intersection from a car that can still stop`() {
+        val ambulance = vehicle("ambulance", x = 3, speed = DrivingConfig.RESPONDING_SPEED)
+        val other = crossing(y = 3)
+        val both = listOf(ambulance, other)
+        road.limitFor(other, both, goal = null) // the other one reserves first
+
+        repeat(60) {
+            road.givePriority(ambulance, both)
+            move(ambulance, both)
+            move(other, both)
+            if (ambulance.position.x < 7) assertTrue(other.position.y > 1, "the other car did not wait")
+        }
+
+        assertTrue(ambulance.position.x > 8, "the ambulance is only at ${ambulance.position}")
+    }
+
+    @Test
+    fun `an ambulance waits for a car that is already in the intersection`() {
+        val ambulance = vehicle("ambulance", x = 5, speed = DrivingConfig.RESPONDING_SPEED)
+        val inside = crossing(y = 1).apply { s = 0.1 }
+        val both = listOf(ambulance, inside)
+        road.occupy(inside)
+
+        repeat(40) {
+            road.givePriority(ambulance, both)
+            move(ambulance, both)
+        }
+
+        assertEquals(Position(6, 1), ambulance.position)
+    }
+
+    @Test
+    fun `an ambulance claims nothing behind a car in front of it`() {
+        val ambulance = vehicle("ambulance", x = 3, speed = DrivingConfig.RESPONDING_SPEED)
+        val inFront = vehicle("front", x = 5)
+        val both = listOf(ambulance, inFront)
+
+        road.givePriority(ambulance, both)
+
+        // The car in front must still be able to reserve the intersection and drive on
+        repeat(40) { move(inFront, both) }
+        assertTrue(inFront.position.x > 7, "the car in front is stuck at ${inFront.position}")
+    }
+
     @Test
     fun `waits at an intersection that someone else has reserved`() {
         val first = vehicle("a", x = 6) // the next cell (7,1) is an intersection

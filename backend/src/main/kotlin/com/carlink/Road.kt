@@ -2,6 +2,7 @@ package com.carlink
 
 import com.carlink.DrivingConfig.BRAKING
 import com.carlink.DrivingConfig.MIN_GAP
+import com.carlink.DrivingConfig.PRIORITY_DISTANCE
 import com.carlink.DrivingConfig.STOP_MARGIN
 import com.carlink.DrivingConfig.TURN_MARGIN
 import kotlin.math.max
@@ -11,7 +12,7 @@ import kotlin.math.min
 data class Limit(val speed: Double, val room: Double, val atGoal: Boolean)
 
 /**
- * The right of way. Two rules keep vehicles apart:
+ * The right of way. Two rules keep vehicles apart, and an ambulance on call goes first:
  * 1. In a lane, a vehicle keeps its distance to the one in front and brakes to its speed.
  * 2. An intersection (and a cell where someone turns around) must be reserved before entering.
  */
@@ -90,6 +91,47 @@ class Road(private val map: CityMap) {
             if (k == vehicle.path.lastIndex) stopAfter(entry) // nowhere to go from here
         }
         return Limit(speed, room, atGoal)
+    }
+
+    /**
+     * Blue lights: the ambulance takes the intersections ahead of it before anyone else can,
+     * so the others wait. Who is already inside, or too close to stop smoothly, drives on.
+     */
+    fun givePriority(ambulance: Vehicle, others: List<Vehicle>) {
+        releaseAhead(ambulance) // decide again every time, the situation changes
+        var entry = -ambulance.s
+
+        for (k in ambulance.path.indices) {
+            val cell = ambulance.path[k]
+            if (entry > PRIORITY_DISTANCE || !map.isRoad(cell)) break
+
+            if (k > 0 && map.isIntersection(cell)) {
+                if (others.any { it !== ambulance && it.position == cell }) break
+                val holder = reserved[cell]
+                if (holder != null && holder !== ambulance && !canStillStop(holder, cell)) break
+                reserved[cell] = ambulance
+            }
+
+            // Never claim anything behind a vehicle in front: it could not get there, and neither could we
+            val somebodyInFront = others.any { other ->
+                if (other === ambulance || other.position != cell) return@any false
+                val at = placeInLane(other, ambulance.directionAt(k))
+                at != null && (k > 0 || at > ambulance.s)
+            }
+            if (somebodyInFront) break
+
+            entry += if (k == 0) ambulance.curve.length else laneLength(ambulance.turnAt(k))
+        }
+    }
+
+    private fun canStillStop(vehicle: Vehicle, cell: Position): Boolean {
+        val index = vehicle.path.indexOf(cell)
+        if (index < 0) return true // not on its way there any more
+        if (index == 0) return false // already inside
+
+        var distance = vehicle.curve.length - vehicle.s
+        for (k in 1 until index) distance += laneLength(vehicle.turnAt(k))
+        return distance - STOP_MARGIN >= vehicle.speed * vehicle.speed / (2 * BRAKING)
     }
 
     /**
